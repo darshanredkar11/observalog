@@ -6,10 +6,11 @@ concurrency:
 
 on:
   push:
-    branches: [main, lite/streaming-adapter, lite/adversarial-gate-testing, lite/chaos-gate-3-5]
+    branches: [main]
     paths:
       - "observalog-brain/**"
       - "tests/incident_lab/**"
+      - "Makefile"
       - ".github/workflows/lite-e2e.yml"
   pull_request:
     paths:
@@ -47,4 +48,4 @@ jobs:
         run: cargo test -- --nocapture
       - name: Clippy
         working-directory: observalog-brain
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --all-targets -- -D warnings

@@ -1,6 +1,7 @@
 use super::{
     model::CanonicalEvent,
     queue::{self, WorkItem},
+    telemetry::{CorrelationMemStats, TelemetryHub},
 };
 use anyhow::{Context, Result};
 use chrono::Duration;
@@ -8,6 +9,7 @@ use serde_json::{json, Value};
 use sqlx::{pool::PoolConnection, FromRow, PgPool, Postgres};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    sync::Arc,
     time::{Duration as StdDuration, Instant},
 };
 use tokio::time::{interval, sleep, Duration as TokioDuration};
@@ -17,11 +19,94 @@ const LEADER_LOCK_KEY: i64 = 0x4F42534C49544533;
 const WINDOW: Duration = Duration::hours(2);
 const RESIDENT_TTL: StdDuration = StdDuration::from_secs(2 * 60 * 60);
 const MAX_RESIDENT_EVENTS: usize = 20_000;
+const DEFAULT_RUNTIME_MAX_RESIDENT: usize = 200_000;
 const MAX_EVENTS_PER_IDENTITY: usize = 256;
 const MAX_CANDIDATES_PER_EVENT: usize = 64;
 const MAX_ADJACENCY_EDGES_PER_EVENT: usize = 64;
-const RECOVERY_LIMIT: i64 = 20_000;
 const RECOVERY_EDGE_LIMIT: i64 = 50_000;
+const CORRELATE_BATCH_SIZE: i64 = 64;
+
+const ELIG_TRACE: u8 = 1 << 0;
+const ELIG_REQUEST: u8 = 1 << 1;
+const ELIG_ENTITY: u8 = 1 << 2;
+const ELIG_MESSAGE: u8 = 1 << 3;
+const ELIG_SPAN: u8 = 1 << 4;
+const ELIG_PARENT_SPAN: u8 = 1 << 5;
+
+#[derive(Debug, Clone)]
+struct CompactEvent {
+    event_ts: chrono::DateTime<chrono::Utc>,
+    tenant_id: Option<String>,
+    trace_id: Option<String>,
+    request_id: Option<String>,
+    business_entity_id: Option<String>,
+    message_id: Option<String>,
+    span_id: Option<String>,
+    parent_span_id: Option<String>,
+    eligible_mask: u8,
+    prose_fallback_mask: u8,
+}
+
+impl CompactEvent {
+    fn from_canonical(event: &CanonicalEvent) -> Self {
+        let mut mask = 0u8;
+        let mut prose_mask = 0u8;
+        let mut trace_id = event.trace_id.clone();
+        let mut request_id = event.request_id.clone();
+        let mut business_entity_id = event.business_entity_id.clone();
+
+        if canonical_eligible(event, "trace_id", trace_id.as_ref()) { mask |= ELIG_TRACE; }
+        if canonical_eligible(event, "request_id", request_id.as_ref()) { mask |= ELIG_REQUEST; }
+        if canonical_eligible(event, "business_entity_id", business_entity_id.as_ref()) { mask |= ELIG_ENTITY; }
+        if canonical_eligible(event, "message_id", event.message_id.as_ref()) { mask |= ELIG_MESSAGE; }
+        if canonical_eligible(event, "span_id", event.span_id.as_ref()) { mask |= ELIG_SPAN; }
+        if canonical_eligible(event, "parent_span_id", event.parent_span_id.as_ref()) { mask |= ELIG_PARENT_SPAN; }
+
+        if let Some(msg) = event.message.as_deref() {
+            if (mask & (ELIG_TRACE | ELIG_REQUEST | ELIG_ENTITY)) != (ELIG_TRACE | ELIG_REQUEST | ELIG_ENTITY) {
+                let hints = super::semantic_log::extract_correlation_hints(msg);
+                if (mask & ELIG_TRACE) == 0 && trace_id.is_none() {
+                    if let Some(h) = hints.trace_id {
+                        trace_id = Some(h);
+                        mask |= ELIG_TRACE;
+                        prose_mask |= ELIG_TRACE;
+                    }
+                }
+                if (mask & ELIG_REQUEST) == 0 && request_id.is_none() {
+                    if let Some(h) = hints.request_id {
+                        request_id = Some(h);
+                        mask |= ELIG_REQUEST;
+                        prose_mask |= ELIG_REQUEST;
+                    }
+                }
+                if (mask & ELIG_ENTITY) == 0 && business_entity_id.is_none() {
+                    if let Some(h) = hints.business_entity_id {
+                        business_entity_id = Some(h);
+                        mask |= ELIG_ENTITY;
+                        prose_mask |= ELIG_ENTITY;
+                    }
+                }
+            }
+        }
+
+        Self {
+            event_ts: event.event_ts,
+            tenant_id: event.tenant_id.clone(),
+            trace_id,
+            request_id,
+            business_entity_id,
+            message_id: event.message_id.clone(),
+            span_id: event.span_id.clone(),
+            parent_span_id: event.parent_span_id.clone(),
+            eligible_mask: mask,
+            prose_fallback_mask: prose_mask,
+        }
+    }
+
+    fn has_eligible(&self, bit: u8, value: Option<&String>) -> bool {
+        (self.eligible_mask & bit) != 0 && value.is_some_and(|v| !v.trim().is_empty())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum IdentityKind {
@@ -40,7 +125,7 @@ struct IdentityKey {
 
 #[derive(Debug)]
 struct EventNode {
-    event: CanonicalEvent,
+    event: CompactEvent,
     inserted_at: Instant,
     keys: Vec<IdentityKey>,
 }
@@ -59,12 +144,31 @@ struct CorrelationPlan {
     trace_conflicts: Vec<Value>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct CorrelationEngine {
     nodes: HashMap<i64, EventNode>,
     identity_index: HashMap<IdentityKey, VecDeque<i64>>,
     adjacency: HashMap<i64, Vec<(i64, String)>>,
     insertion_order: VecDeque<i64>,
+    max_resident_events: usize,
+}
+
+impl Default for CorrelationEngine {
+    fn default() -> Self {
+        Self::with_capacity(MAX_RESIDENT_EVENTS)
+    }
+}
+
+impl CorrelationEngine {
+    fn with_capacity(max_resident_events: usize) -> Self {
+        Self {
+            nodes: HashMap::new(),
+            identity_index: HashMap::new(),
+            adjacency: HashMap::new(),
+            insertion_order: VecDeque::new(),
+            max_resident_events: max_resident_events.max(1),
+        }
+    }
 }
 
 #[derive(Debug, FromRow)]
@@ -91,7 +195,7 @@ pub(super) fn usable_trace_id(value: &str) -> bool {
     !value.starts_with("sys_") && value.trim().len() >= 8
 }
 
-fn eligible(event: &CanonicalEvent, field: &str, value: Option<&String>) -> bool {
+fn canonical_eligible(event: &CanonicalEvent, field: &str, value: Option<&String>) -> bool {
     let Some(value) = value.filter(|value| !value.trim().is_empty()) else {
         return false;
     };
@@ -106,22 +210,22 @@ fn eligible(event: &CanonicalEvent, field: &str, value: Option<&String>) -> bool
     }
 }
 
-fn tenant_key(event: &CanonicalEvent) -> Option<&str> {
+fn tenant_key(event: &CompactEvent) -> Option<&str> {
     event.tenant_id.as_deref().filter(|value| !value.trim().is_empty())
 }
 
-fn tenant_conflict(left: &CanonicalEvent, right: &CanonicalEvent) -> bool {
+fn tenant_conflict(left: &CompactEvent, right: &CompactEvent) -> bool {
     tenant_key(left) != tenant_key(right)
 }
 
-fn flow_scopes(event: &CanonicalEvent) -> Vec<String> {
+fn flow_scopes(event: &CompactEvent) -> Vec<String> {
     let mut scopes = Vec::with_capacity(2);
-    if eligible(event, "trace_id", event.trace_id.as_ref()) {
+    if event.has_eligible(ELIG_TRACE, event.trace_id.as_ref()) {
         if let Some(value) = event.trace_id.as_ref() {
             scopes.push(format!("trace:{value}"));
         }
     }
-    if eligible(event, "request_id", event.request_id.as_ref()) {
+    if event.has_eligible(ELIG_REQUEST, event.request_id.as_ref()) {
         if let Some(value) = event.request_id.as_ref() {
             scopes.push(format!("request:{value}"));
         }
@@ -135,22 +239,22 @@ fn push_key(keys: &mut Vec<IdentityKey>, kind: IdentityKind, value: Option<&Stri
     }
 }
 
-fn identity_keys(event: &CanonicalEvent) -> Vec<IdentityKey> {
+fn identity_keys(event: &CompactEvent) -> Vec<IdentityKey> {
     let mut keys = Vec::with_capacity(8);
-    if eligible(event, "trace_id", event.trace_id.as_ref()) {
+    if event.has_eligible(ELIG_TRACE, event.trace_id.as_ref()) {
         push_key(&mut keys, IdentityKind::Trace, event.trace_id.as_ref());
     }
-    if eligible(event, "request_id", event.request_id.as_ref()) {
+    if event.has_eligible(ELIG_REQUEST, event.request_id.as_ref()) {
         push_key(&mut keys, IdentityKind::Request, event.request_id.as_ref());
     }
-    if eligible(event, "business_entity_id", event.business_entity_id.as_ref()) {
+    if event.has_eligible(ELIG_ENTITY, event.business_entity_id.as_ref()) {
         push_key(&mut keys, IdentityKind::BusinessEntity, event.business_entity_id.as_ref());
     }
-    if eligible(event, "message_id", event.message_id.as_ref()) {
+    if event.has_eligible(ELIG_MESSAGE, event.message_id.as_ref()) {
         push_key(&mut keys, IdentityKind::Message, event.message_id.as_ref());
     }
     for scope in flow_scopes(event) {
-        if eligible(event, "span_id", event.span_id.as_ref()) {
+        if event.has_eligible(ELIG_SPAN, event.span_id.as_ref()) {
             if let Some(value) = event.span_id.as_ref() {
                 keys.push(IdentityKey {
                     kind: IdentityKind::SpanReference,
@@ -158,7 +262,7 @@ fn identity_keys(event: &CanonicalEvent) -> Vec<IdentityKey> {
                 });
             }
         }
-        if eligible(event, "parent_span_id", event.parent_span_id.as_ref()) {
+        if event.has_eligible(ELIG_PARENT_SPAN, event.parent_span_id.as_ref()) {
             if let Some(value) = event.parent_span_id.as_ref() {
                 keys.push(IdentityKey {
                     kind: IdentityKind::SpanReference,
@@ -175,7 +279,7 @@ fn identity_keys(event: &CanonicalEvent) -> Vec<IdentityKey> {
 }
 
 impl CorrelationEngine {
-    fn candidates(&self, event: &CanonicalEvent) -> Vec<i64> {
+    fn candidates(&self, event: &CompactEvent) -> Vec<i64> {
         let mut unique = HashSet::new();
         for key in identity_keys(event) {
             if let Some(ids) = self.identity_index.get(&key) {
@@ -199,125 +303,158 @@ impl CorrelationEngine {
         candidates
     }
 
-    fn plan(&self, current_id: i64, current: &CanonicalEvent) -> CorrelationPlan {
+    fn evaluate_pair(
+        current_id: i64,
+        current: &CompactEvent,
+        other_id: i64,
+        other: &CompactEvent,
+        seen: &mut HashSet<(i64, &'static str)>,
+        plan: &mut CorrelationPlan,
+    ) {
+        if other_id == current_id {
+            return;
+        }
+        let delta = current.event_ts.signed_duration_since(other.event_ts);
+        if delta > WINDOW || delta < -WINDOW {
+            return;
+        }
+
+        let tenant_mismatch = tenant_conflict(current, other);
+        let request_eligible = current.has_eligible(ELIG_REQUEST, current.request_id.as_ref())
+            && other.has_eligible(ELIG_REQUEST, other.request_id.as_ref());
+        let entity_eligible = current.has_eligible(ELIG_ENTITY, current.business_entity_id.as_ref())
+            && other.has_eligible(ELIG_ENTITY, other.business_entity_id.as_ref());
+        let message_eligible = current.has_eligible(ELIG_MESSAGE, current.message_id.as_ref())
+            && other.has_eligible(ELIG_MESSAGE, other.message_id.as_ref());
+        let request_conflict = request_eligible && current.request_id != other.request_id;
+        let entity_conflict = entity_eligible && current.business_entity_id != other.business_entity_id;
+        let same_trace = current.has_eligible(ELIG_TRACE, current.trace_id.as_ref())
+            && other.has_eligible(ELIG_TRACE, other.trace_id.as_ref())
+            && current.trace_id == other.trace_id;
+
+        if same_trace && (request_conflict || entity_conflict || tenant_mismatch) {
+            plan.trace_conflicts.push(json!({
+                "other_event_id": other_id,
+                "trace_id": current.trace_id,
+                "request_conflict": request_conflict,
+                "entity_conflict": entity_conflict,
+                "tenant_conflict": tenant_mismatch,
+                "current_request_id": current.request_id,
+                "other_request_id": other.request_id,
+                "current_entity_id": current.business_entity_id,
+                "other_entity_id": other.business_entity_id,
+                "current_tenant_id": current.tenant_id,
+                "other_tenant_id": other.tenant_id
+            }));
+        }
+
+        if !tenant_mismatch && same_trace && !request_conflict && !entity_conflict
+            && seen.insert((other_id, "same_trace"))
+        {
+            let is_prose = ((current.prose_fallback_mask | other.prose_fallback_mask) & ELIG_TRACE) != 0;
+            plan.relationships.push(Relationship {
+                other_id,
+                relation_type: "same_trace",
+                confidence: if is_prose { 0.82 } else { 0.99 },
+                evidence: if is_prose {
+                    json!({"trace_id": current.trace_id, "relation_source": "prose_id_fallback"})
+                } else {
+                    json!({"trace_id": current.trace_id})
+                },
+            });
+        }
+        if !tenant_mismatch && request_eligible && current.request_id == other.request_id
+            && seen.insert((other_id, "same_request"))
+        {
+            let is_prose = ((current.prose_fallback_mask | other.prose_fallback_mask) & ELIG_REQUEST) != 0;
+            plan.relationships.push(Relationship {
+                other_id,
+                relation_type: "same_request",
+                confidence: if is_prose { 0.81 } else { 0.98 },
+                evidence: if is_prose {
+                    json!({"request_id": current.request_id, "relation_source": "prose_id_fallback"})
+                } else {
+                    json!({"request_id": current.request_id})
+                },
+            });
+        }
+        if !tenant_mismatch && entity_eligible && current.business_entity_id == other.business_entity_id
+            && seen.insert((other_id, "same_business_entity"))
+        {
+            let is_prose = ((current.prose_fallback_mask | other.prose_fallback_mask) & ELIG_ENTITY) != 0;
+            plan.relationships.push(Relationship {
+                other_id,
+                relation_type: "same_business_entity",
+                confidence: if is_prose { 0.78 } else { 0.94 },
+                evidence: if is_prose {
+                    json!({"business_entity_id": current.business_entity_id, "relation_source": "prose_id_fallback"})
+                } else {
+                    json!({"business_entity_id": current.business_entity_id})
+                },
+            });
+        }
+        if !tenant_mismatch && message_eligible && current.message_id == other.message_id
+            && seen.insert((other_id, "same_message"))
+        {
+            plan.relationships.push(Relationship {
+                other_id, relation_type: "same_message", confidence: 0.97,
+                evidence: json!({"message_id": current.message_id}),
+            });
+        }
+
+        let same_request = request_eligible && current.request_id == other.request_id;
+        let same_flow = !tenant_mismatch
+            && ((same_trace && !request_conflict && !entity_conflict) || same_request);
+        if same_flow {
+            if current.has_eligible(ELIG_PARENT_SPAN, current.parent_span_id.as_ref())
+                && other.has_eligible(ELIG_SPAN, other.span_id.as_ref())
+                && current.parent_span_id == other.span_id
+                && seen.insert((other_id, "parent_child"))
+            {
+                plan.relationships.push(Relationship {
+                    other_id, relation_type: "parent_child", confidence: 0.995,
+                    evidence: json!({
+                        "parent_event_id": other_id,
+                        "child_event_id": current_id,
+                        "parent_span_id": other.span_id,
+                        "child_span_id": current.span_id
+                    }),
+                });
+            } else if other.has_eligible(ELIG_PARENT_SPAN, other.parent_span_id.as_ref())
+                && current.has_eligible(ELIG_SPAN, current.span_id.as_ref())
+                && other.parent_span_id == current.span_id
+                && seen.insert((other_id, "parent_child"))
+            {
+                plan.relationships.push(Relationship {
+                    other_id, relation_type: "parent_child", confidence: 0.995,
+                    evidence: json!({
+                        "parent_event_id": current_id,
+                        "child_event_id": other_id,
+                        "parent_span_id": current.span_id,
+                        "child_span_id": other.span_id
+                    }),
+                });
+            }
+        }
+    }
+
+    fn plan(&self, current_id: i64, current_ev: &CanonicalEvent) -> CorrelationPlan {
+        let current = CompactEvent::from_canonical(current_ev);
         let mut plan = CorrelationPlan::default();
         let mut seen = HashSet::new();
-        for other_id in self.candidates(current) {
-            if other_id == current_id {
-                continue;
-            }
+        for other_id in self.candidates(&current) {
             let Some(other_node) = self.nodes.get(&other_id) else { continue; };
-            let other = &other_node.event;
-            let delta = current.event_ts.signed_duration_since(other.event_ts);
-            if delta > WINDOW || delta < -WINDOW {
-                continue;
-            }
-
-            let tenant_mismatch = tenant_conflict(current, other);
-            let request_eligible = eligible(current, "request_id", current.request_id.as_ref())
-                && eligible(other, "request_id", other.request_id.as_ref());
-            let entity_eligible = eligible(current, "business_entity_id", current.business_entity_id.as_ref())
-                && eligible(other, "business_entity_id", other.business_entity_id.as_ref());
-            let message_eligible = eligible(current, "message_id", current.message_id.as_ref())
-                && eligible(other, "message_id", other.message_id.as_ref());
-            let request_conflict = request_eligible && current.request_id != other.request_id;
-            let entity_conflict = entity_eligible && current.business_entity_id != other.business_entity_id;
-            let same_trace = eligible(current, "trace_id", current.trace_id.as_ref())
-                && eligible(other, "trace_id", other.trace_id.as_ref())
-                && current.trace_id == other.trace_id;
-
-            if same_trace && (request_conflict || entity_conflict || tenant_mismatch) {
-                plan.trace_conflicts.push(json!({
-                    "other_event_id": other_id,
-                    "trace_id": current.trace_id,
-                    "request_conflict": request_conflict,
-                    "entity_conflict": entity_conflict,
-                    "tenant_conflict": tenant_mismatch,
-                    "current_request_id": current.request_id,
-                    "other_request_id": other.request_id,
-                    "current_entity_id": current.business_entity_id,
-                    "other_entity_id": other.business_entity_id,
-                    "current_tenant_id": current.tenant_id,
-                    "other_tenant_id": other.tenant_id
-                }));
-            }
-
-            if !tenant_mismatch && same_trace && !request_conflict && !entity_conflict
-                && seen.insert((other_id, "same_trace"))
-            {
-                plan.relationships.push(Relationship {
-                    other_id, relation_type: "same_trace", confidence: 0.99,
-                    evidence: json!({"trace_id": current.trace_id}),
-                });
-            }
-            if !tenant_mismatch && request_eligible && current.request_id == other.request_id
-                && seen.insert((other_id, "same_request"))
-            {
-                plan.relationships.push(Relationship {
-                    other_id, relation_type: "same_request", confidence: 0.98,
-                    evidence: json!({"request_id": current.request_id}),
-                });
-            }
-            if !tenant_mismatch && entity_eligible && current.business_entity_id == other.business_entity_id
-                && seen.insert((other_id, "same_business_entity"))
-            {
-                plan.relationships.push(Relationship {
-                    other_id, relation_type: "same_business_entity", confidence: 0.94,
-                    evidence: json!({"business_entity_id": current.business_entity_id}),
-                });
-            }
-            if !tenant_mismatch && message_eligible && current.message_id == other.message_id
-                && seen.insert((other_id, "same_message"))
-            {
-                plan.relationships.push(Relationship {
-                    other_id, relation_type: "same_message", confidence: 0.97,
-                    evidence: json!({"message_id": current.message_id}),
-                });
-            }
-
-            let same_request = request_eligible && current.request_id == other.request_id;
-            let same_flow = !tenant_mismatch
-                && ((same_trace && !request_conflict && !entity_conflict) || same_request);
-            if same_flow {
-                if eligible(current, "parent_span_id", current.parent_span_id.as_ref())
-                    && eligible(other, "span_id", other.span_id.as_ref())
-                    && current.parent_span_id == other.span_id
-                    && seen.insert((other_id, "parent_child"))
-                {
-                    plan.relationships.push(Relationship {
-                        other_id, relation_type: "parent_child", confidence: 0.995,
-                        evidence: json!({
-                            "parent_event_id": other_id,
-                            "child_event_id": current_id,
-                            "parent_span_id": other.span_id,
-                            "child_span_id": current.span_id
-                        }),
-                    });
-                } else if eligible(other, "parent_span_id", other.parent_span_id.as_ref())
-                    && eligible(current, "span_id", current.span_id.as_ref())
-                    && other.parent_span_id == current.span_id
-                    && seen.insert((other_id, "parent_child"))
-                {
-                    plan.relationships.push(Relationship {
-                        other_id, relation_type: "parent_child", confidence: 0.995,
-                        evidence: json!({
-                            "parent_event_id": current_id,
-                            "child_event_id": other_id,
-                            "parent_span_id": current.span_id,
-                            "child_span_id": other.span_id
-                        }),
-                    });
-                }
-            }
+            Self::evaluate_pair(current_id, &current, other_id, &other_node.event, &mut seen, &mut plan);
         }
         plan
     }
 
     fn insert(&mut self, id: i64, event: CanonicalEvent) {
         if self.nodes.contains_key(&id) { return; }
-        let keys = identity_keys(&event);
+        let compact = CompactEvent::from_canonical(&event);
+        let keys = identity_keys(&compact);
         self.nodes.insert(id, EventNode {
-            event, inserted_at: Instant::now(), keys: keys.clone(),
+            event: compact, inserted_at: Instant::now(), keys: keys.clone(),
         });
         self.insertion_order.push_back(id);
         for key in keys {
@@ -336,7 +473,7 @@ impl CorrelationEngine {
         while let Some(oldest_id) = self.insertion_order.front().copied() {
             let expired = self.nodes.get(&oldest_id)
                 .is_some_and(|node| now.saturating_duration_since(node.inserted_at) >= RESIDENT_TTL);
-            let over_capacity = self.nodes.len() > MAX_RESIDENT_EVENTS;
+            let over_capacity = self.nodes.len() > self.max_resident_events;
             if !expired && !over_capacity { break; }
             self.insertion_order.pop_front();
             self.remove(oldest_id);
@@ -404,6 +541,7 @@ impl CorrelationEngine {
 }
 
 async fn recover(pool: &PgPool, engine: &mut CorrelationEngine) -> Result<()> {
+    let recover_limit = (engine.max_resident_events as i64).min(50_000);
     let mut rows: Vec<RecoveryRow> = sqlx::query_as(
         r#"
         SELECT p.id, p.canonical, p.quality
@@ -415,7 +553,7 @@ async fn recover(pool: &PgPool, engine: &mut CorrelationEngine) -> Result<()> {
         LIMIT $1
         "#
     )
-    .bind(RECOVERY_LIMIT)
+    .bind(recover_limit)
     .fetch_all(pool).await?;
     rows.reverse();
     for row in rows {
@@ -452,19 +590,71 @@ async fn correlate_one(pool: &PgPool, engine: &mut CorrelationEngine, work: &Wor
     let mut event: CanonicalEvent = serde_json::from_value(payload.canonical)?;
     event.quality = payload.quality;
     if let Some(work_timestamp) = work.event_ts {
-        if work_timestamp != event.event_ts {
+        // PostgreSQL TIMESTAMPTZ stores microsecond resolution whereas canonical JSON
+        // preserves nanosecond resolution (e.g. OTLP timeUnixNano).
+        if (work_timestamp.timestamp_micros() - event.event_ts.timestamp_micros()).abs() > 1 {
             anyhow::bail!("correlation work timestamp does not match canonical payload");
         }
     }
 
-    // Resolve candidates in memory. Apply the mutation only after the durable
-    // links, completion cursor and downstream work all commit.
-    let plan = engine.plan(payload_id, &event);
+    // Resolve candidates in compact memory first; fall back to indexed SQL
+    // lookups if high event volume evicted earlier trace spans.
+    let mut plan = engine.plan(payload_id, &event);
+    let compact_cur = CompactEvent::from_canonical(&event);
+    if plan.relationships.is_empty()
+        && (compact_cur.has_eligible(ELIG_TRACE, compact_cur.trace_id.as_ref())
+            || compact_cur.has_eligible(ELIG_REQUEST, compact_cur.request_id.as_ref())
+            || compact_cur.has_eligible(ELIG_ENTITY, compact_cur.business_entity_id.as_ref()))
+    {
+        if let Ok(fallback_rows) = sqlx::query_as::<_, (i64, Value, Value)>(
+            r#"
+            SELECT i.id, p.canonical, p.quality
+            FROM lite_event_index i
+            JOIN lite_event_payload p ON p.id = i.id
+            WHERE i.id <> $1
+              AND i.event_ts BETWEEN $2 - INTERVAL '2 hours' AND $2 + INTERVAL '2 hours'
+              AND (
+                ($3::text IS NOT NULL AND i.trace_id = $3)
+                OR ($4::text IS NOT NULL AND i.request_id = $4)
+                OR ($5::text IS NOT NULL AND i.business_entity_id = $5)
+              )
+            ORDER BY i.event_ts DESC
+            LIMIT 32
+            "#,
+        )
+        .bind(payload_id)
+        .bind(compact_cur.event_ts)
+        .bind(compact_cur.has_eligible(ELIG_TRACE, compact_cur.trace_id.as_ref()).then(|| compact_cur.trace_id.clone()).flatten())
+        .bind(compact_cur.has_eligible(ELIG_REQUEST, compact_cur.request_id.as_ref()).then(|| compact_cur.request_id.clone()).flatten())
+        .bind(compact_cur.has_eligible(ELIG_ENTITY, compact_cur.business_entity_id.as_ref()).then(|| compact_cur.business_entity_id.clone()).flatten())
+        .fetch_all(pool)
+        .await
+        {
+            let mut seen = HashSet::new();
+            for (other_id, canonical_val, quality_val) in fallback_rows {
+                if engine.nodes.contains_key(&other_id) {
+                    continue;
+                }
+                if let Ok(mut other_ev) = serde_json::from_value::<CanonicalEvent>(canonical_val) {
+                    other_ev.quality = quality_val;
+                    let other_compact = CompactEvent::from_canonical(&other_ev);
+                    CorrelationEngine::evaluate_pair(
+                        payload_id,
+                        &compact_cur,
+                        other_id,
+                        &other_compact,
+                        &mut seen,
+                        &mut plan,
+                    );
+                }
+            }
+        }
+    }
     let mut tx = pool.begin().await?;
     if !plan.trace_conflicts.is_empty() {
         let evidence = json!({"trace_id": event.trace_id, "conflicts": plan.trace_conflicts});
         sqlx::query(
-            "INSERT INTO lite_signals (event_id,event_ts,signal_type,severity,evidence) VALUES ($1,$2,'trace_identity_conflict','high',$3) ON CONFLICT (event_id,signal_type) DO NOTHING"
+            "INSERT INTO lite_signals (event_id,event_ts,signal_type,severity,evidence) VALUES ($1,$2,'trace_identity_conflict','high',$3) ON CONFLICT (event_id,signal_type,event_ts) DO NOTHING"
         )
         .bind(payload_id).bind(event.event_ts).bind(evidence)
         .execute(&mut *tx).await?;
@@ -508,13 +698,26 @@ async fn acquire_leadership(pool: &PgPool) -> Result<Option<PoolConnection<Postg
     if acquired { Ok(Some(connection)) } else { Ok(None) }
 }
 
+fn mem_stats(engine: &CorrelationEngine, is_leader: bool) -> CorrelationMemStats {
+    let edges: usize = engine.adjacency.values().map(Vec::len).sum();
+    CorrelationMemStats {
+        resident_events: engine.nodes.len() as i64,
+        max_resident_events: engine.max_resident_events as i64,
+        identity_buckets: engine.identity_index.len() as i64,
+        adjacency_edges: edges as i64,
+        is_leader,
+    }
+}
+
 async fn run_leader(
     pool: &PgPool,
     connection: &mut PoolConnection<Postgres>,
     engine: &mut CorrelationEngine,
+    telemetry: &TelemetryHub,
 ) -> Result<()> {
     let mut poll = interval(TokioDuration::from_millis(200));
     let mut heartbeat = interval(TokioDuration::from_secs(1));
+    telemetry.update_correlation_mem(mem_stats(engine, true));
     loop {
         tokio::select! {
             _ = heartbeat.tick() => {
@@ -524,36 +727,60 @@ async fn run_leader(
                     .context("correlation leader connection was lost")?;
             }
             _ = poll.tick() => {
-                match queue::claim(pool, "correlate").await {
-                    Ok(Some(work)) => {
-                        if let Err(err) = correlate_one(pool, engine, &work).await {
-                            error!(work_id=work.work_id, attempts=work.attempts + 1,
-                                error=%err, "correlation gate processing failed");
-                            queue::fail(pool, &work, &err).await;
+                loop {
+                    match queue::claim_batch(pool, "correlate", CORRELATE_BATCH_SIZE).await {
+                        Ok(items) if items.is_empty() => break,
+                        Ok(items) => {
+                            let batch_full = items.len() as i64 >= CORRELATE_BATCH_SIZE;
+                            for work in items {
+                                let guard = telemetry.begin_work("correlate");
+                                match correlate_one(pool, engine, &work).await {
+                                    Ok(()) => guard.succeed(),
+                                    Err(err) => {
+                                        guard.fail(work.work_id, &work.raw_id, &err);
+                                        error!(work_id=work.work_id, attempts=work.attempts + 1,
+                                            error=%err, "correlation gate processing failed");
+                                        queue::fail(pool, &work, &err).await;
+                                    }
+                                }
+                            }
+                            telemetry.update_correlation_mem(mem_stats(engine, true));
+                            if !batch_full {
+                                break;
+                            }
+                        }
+                        Err(err) => {
+                            warn!(error=%err, "correlation queue read failed");
+                            break;
                         }
                     }
-                    Ok(None) => {}
-                    Err(err) => warn!(error=%err, "correlation queue read failed"),
                 }
             }
         }
     }
 }
 
-pub async fn run(pool: PgPool) {
+pub async fn run(pool: PgPool, telemetry: Arc<TelemetryHub>) {
+    let max_resident = std::env::var("LITE_CORR_MAX_RESIDENT_EVENTS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(DEFAULT_RUNTIME_MAX_RESIDENT);
     loop {
+        telemetry.update_correlation_mem(CorrelationMemStats::default());
         match acquire_leadership(&pool).await {
             Ok(Some(mut connection)) => {
-                let mut engine = CorrelationEngine::default();
+                let mut engine = CorrelationEngine::with_capacity(max_resident);
                 match recover(&pool, &mut engine).await {
                     Ok(()) => {
                         info!("single-owner in-memory correlation worker acquired leadership");
-                        if let Err(err) = run_leader(&pool, &mut connection, &mut engine).await {
+                        if let Err(err) = run_leader(&pool, &mut connection, &mut engine, &telemetry).await {
                             warn!(error=%err, "correlation leader stopped; rebuilding state");
                         }
                     }
                     Err(err) => error!(error=%err, "could not recover correlation memory from Timescale"),
                 }
+                telemetry.update_correlation_mem(CorrelationMemStats::default());
                 // Session advisory locks survive returning a healthy connection to
                 // SQLx's pool. Always release explicitly before yielding it.
                 let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
@@ -676,7 +903,7 @@ mod gate3_correlation_tests {
             engine.insert(id, event(id, Some("trace-12345678"), None, None, None, None, None, None));
         }
         let current = event(500, Some("trace-12345678"), None, None, None, None, None, None);
-        assert!(engine.candidates(&current).len() <= MAX_CANDIDATES_PER_EVENT);
+        assert!(engine.candidates(&CompactEvent::from_canonical(&current)).len() <= MAX_CANDIDATES_PER_EVENT);
         assert!(engine.identity_index.values().all(|bucket| bucket.len() <= MAX_EVENTS_PER_IDENTITY));
     }
 
@@ -799,7 +1026,7 @@ mod gate3_correlation_tests {
 
         let probe = event(2_001, Some("trace-collision-123456"), Some("request-collision"),
             None, Some("tenant-a"), None, None, None);
-        assert!(engine.candidates(&probe).len() <= MAX_CANDIDATES_PER_EVENT);
+        assert!(engine.candidates(&CompactEvent::from_canonical(&probe)).len() <= MAX_CANDIDATES_PER_EVENT);
         let plan = engine.plan(2_001, &probe);
         assert!(plan.relationships.iter().all(|relationship| {
             engine.nodes.get(&relationship.other_id)
@@ -897,4 +1124,21 @@ mod gate3_correlation_tests {
         assert!(engine.adjacency.values().all(|edges| edges.len() <= MAX_ADJACENCY_EDGES_PER_EVENT));
     }
 
+    #[test]
+    fn prose_fallback_links_unstructured_order_logs_with_lower_confidence() {
+        let mut engine = CorrelationEngine::default();
+        let mut e1 = event(0, None, None, None, Some("tenant-a"), None, None, None);
+        e1.message = Some("checkout calling http://payment-adapter:8084/charge failed for order #8821".into());
+        let mut e2 = event(10, None, None, None, Some("tenant-a"), None, None, None);
+        e2.message = Some("dial tcp db:5432 connection refused while processing order #8821".into());
+        engine.insert(1, e1);
+        let plan = engine.plan(2, &e2);
+        let link = plan
+            .relationships
+            .iter()
+            .find(|r| r.other_id == 1 && r.relation_type == "same_business_entity")
+            .expect("expected order #8821 prose correlation link");
+        assert!(link.confidence < 0.90);
+        assert_eq!(link.evidence["relation_source"], "prose_id_fallback");
+    }
 }

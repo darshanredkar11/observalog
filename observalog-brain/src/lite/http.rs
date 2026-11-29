@@ -1,6 +1,8 @@
+use async_graphql::Data;
+use async_graphql_axum::{GraphQLProtocol, GraphQLRequest, GraphQLResponse, GraphQLWebSocket};
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{ws::WebSocketUpgrade, DefaultBodyLimit, Path, State},
     http::{HeaderMap, HeaderName, Method, StatusCode},
     response::IntoResponse,
     routing::{get, post},
@@ -10,29 +12,62 @@ use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
 use tower_http::cors::{Any, CorsLayer};
 use std::sync::Arc;
-use uuid::Uuid;
 
-use super::model::{sanitize_json_nulls, sanitize_text_nulls, IngestResponse};
+use super::{
+    connectors::{
+        admit_records, parse_generic_webhook, parse_otlp_logs, parse_prometheus_alerts,
+        parse_splunk_hec, ConnectorHub,
+    },
+    graphql::{build_schema, AppSchema},
+    model::{sanitize_json_nulls, sanitize_text_nulls},
+    telemetry::TelemetryHub,
+};
 
 #[derive(Clone)]
 struct IngestState {
     pool: PgPool,
     token: Arc<str>,
+    telemetry: Arc<TelemetryHub>,
+    connectors: Arc<ConnectorHub>,
+    schema: AppSchema,
 }
 
-pub fn router(pool: PgPool, ingest_token: String) -> Router {
+pub fn router(
+    pool: PgPool,
+    ingest_token: String,
+    telemetry: Arc<TelemetryHub>,
+    connectors: Arc<ConnectorHub>,
+) -> Router {
+    let schema = build_schema(pool.clone(), telemetry.clone(), connectors.clone());
     let state = IngestState {
         pool,
         token: Arc::from(ingest_token),
+        telemetry,
+        connectors,
+        schema,
     };
     Router::new()
         .route("/health", get(health))
         .route("/ingest/raw", post(ingest_raw))
+        .route("/ingest/splunk/hec", post(ingest_splunk_hec))
+        .route("/ingest/prometheus/alerts", post(ingest_prometheus_alerts))
+        .route("/ingest/otlp/v1/logs", post(ingest_otlp_logs))
+        .route("/ingest/webhook/{name}", post(ingest_webhook))
+        .route("/graphql", post(graphql_http))
+        .route("/graphql/ws", get(graphql_ws))
         .route("/api/dashboard/summary", get(dashboard_summary))
         .route("/api/logs", get(dashboard_logs))
         .route("/api/findings", get(dashboard_findings))
         .with_state(state)
-        .layer(CorsLayer::new().allow_origin(Any).allow_methods([Method::GET, Method::POST]).allow_headers([HeaderName::from_static("x-observalog-token")]))
+        .layer(
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods([Method::GET, Method::POST])
+                .allow_headers([
+                    HeaderName::from_static("x-observalog-token"),
+                    HeaderName::from_static("content-type"),
+                ]),
+        )
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
 }
 
@@ -50,107 +85,125 @@ fn constant_time_token_eq(provided: &[u8], expected: &[u8]) -> bool {
     provided.iter().zip(expected).fold(0u8, |diff, (left, right)| diff | (left ^ right)) == 0
 }
 
-/// Accepts JSON Lines from Fluent Bit and raw text lines from direct sources.
-/// A 202 is returned only after raw input and its first durable gate-work item
-/// have committed to PostgreSQL/TimescaleDB.
+fn check_ingest_auth_and_body(
+    state: &IngestState,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<(), (StatusCode, String)> {
+    if !authorized(headers, state.token.as_bytes()) {
+        return Err((StatusCode::UNAUTHORIZED, "missing or invalid ingest token".into()));
+    }
+    if body.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "empty request body".into()));
+    }
+    Ok(())
+}
+
+/// Accepts JSON Lines from Fluent Bit and raw text lines when `kubernetes_fluentbit` is active.
 async fn ingest_raw(
     State(state): State<IngestState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
-    let bearer = headers
-        .get("x-observalog-token")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if !constant_time_token_eq(bearer.as_bytes(), state.token.as_bytes()) {
-        return Err((StatusCode::UNAUTHORIZED, "missing or invalid ingest token".into()));
-    }
-
-    let pool = &state.pool;
-    if body.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "empty request body".into()));
-    }
+    check_ingest_auth_and_body(&state, &headers, &body)?;
+    state.connectors.ensure_active("kubernetes_fluentbit")?;
     let source_header = headers
         .get("x-observalog-source")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("fluent-bit");
     let records = decode_body(&body, source_header);
-    if records.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, "no records found".into()));
-    }
-    let mut accepted = 0usize;
-    let mut duplicates = 0usize;
-    let mut tx = pool.begin().await.map_err(internal_error)?;
+    admit_records(&state.pool, &state.telemetry, &state.connectors, "kubernetes_fluentbit", records).await
+}
 
-    // Serialize admission decisions briefly so concurrent HTTP batches cannot
-    // collectively exceed the configured durable gate backlog.
-    sqlx::query("SELECT pg_advisory_xact_lock(7348219901)")
-        .execute(&mut *tx)
-        .await
-        .map_err(internal_error)?;
+async fn ingest_splunk_hec(
+    State(state): State<IngestState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    check_ingest_auth_and_body(&state, &headers, &body)?;
+    state.connectors.ensure_active("splunk")?;
+    let records = parse_splunk_hec(&body);
+    admit_records(&state.pool, &state.telemetry, &state.connectors, "splunk", records).await
+}
 
-    for (raw_text, source_metadata, source_key) in records {
-        let raw_id = Uuid::new_v4().to_string();
-        let inserted: Option<String> = sqlx::query_scalar(
-            r#"
-            INSERT INTO lite_raw_records (id,raw_text,source_metadata,source_key)
-            VALUES ($1,$2,$3,$4)
-            ON CONFLICT (source_key) WHERE source_key IS NOT NULL DO NOTHING
-            RETURNING id
-            "#
-        )
-        .bind(&raw_id)
-        .bind(raw_text)
-        .bind(source_metadata)
-        .bind(source_key)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(internal_error)?;
+async fn ingest_prometheus_alerts(
+    State(state): State<IngestState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    check_ingest_auth_and_body(&state, &headers, &body)?;
+    state.connectors.ensure_active("prometheus")?;
+    let records = parse_prometheus_alerts(&body);
+    admit_records(&state.pool, &state.telemetry, &state.connectors, "prometheus", records).await
+}
 
-        if inserted.is_some() {
-            sqlx::query(
-                "INSERT INTO lite_gate_work (raw_id,gate_name) VALUES ($1,'normalize') ON CONFLICT (raw_id,gate_name) DO NOTHING"
-            )
-            .bind(raw_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(internal_error)?;
-            accepted += 1;
-        } else {
-            duplicates += 1;
-        }
-    }
+async fn ingest_otlp_logs(
+    State(state): State<IngestState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    check_ingest_auth_and_body(&state, &headers, &body)?;
+    state.connectors.ensure_active("otlp_http")?;
+    let records = parse_otlp_logs(&body);
+    admit_records(&state.pool, &state.telemetry, &state.connectors, "otlp_http", records).await
+}
 
-    let max_pending = std::env::var("LITE_MAX_INFLIGHT_GATE_WORK")
-        .ok()
-        .and_then(|value| value.parse::<i64>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(50_000);
-    let pending: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM lite_gate_work WHERE state IN ('pending','leased')"
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(internal_error)?;
-
-    if pending > max_pending {
-        tx.rollback().await.map_err(internal_error)?;
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("durable gate queue is full ({pending}/{max_pending}); retry this batch"),
-        ));
-    }
-
-    tx.commit().await.map_err(internal_error)?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(IngestResponse { accepted, duplicates, rejected: 0 }),
-    ))
+async fn ingest_webhook(
+    State(state): State<IngestState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    check_ingest_auth_and_body(&state, &headers, &body)?;
+    state.connectors.ensure_active("generic_webhook")?;
+    let records = parse_generic_webhook(&body, &name);
+    admit_records(&state.pool, &state.telemetry, &state.connectors, "generic_webhook", records).await
 }
 
 fn authorized(headers: &HeaderMap, token: &[u8]) -> bool {
     let supplied = headers.get("x-observalog-token").and_then(|v| v.to_str().ok()).unwrap_or_default();
     constant_time_token_eq(supplied.as_bytes(), token)
+}
+
+async fn graphql_http(
+    State(state): State<IngestState>,
+    headers: HeaderMap,
+    req: GraphQLRequest,
+) -> Result<GraphQLResponse, (StatusCode, String)> {
+    if !authorized(&headers, state.token.as_bytes()) {
+        return Err((StatusCode::UNAUTHORIZED, "missing or invalid dashboard token".into()));
+    }
+    Ok(state.schema.execute(req.into_inner()).await.into())
+}
+
+async fn graphql_ws(
+    State(state): State<IngestState>,
+    headers: HeaderMap,
+    protocol: GraphQLProtocol,
+    ws: WebSocketUpgrade,
+) -> impl IntoResponse {
+    let header_ok = authorized(&headers, state.token.as_bytes());
+    let expected_token = state.token.clone();
+    let schema = state.schema.clone();
+    ws.protocols(["graphql-transport-ws", "graphql-ws"])
+        .on_upgrade(move |socket| {
+            GraphQLWebSocket::new(socket, schema, protocol)
+                .on_connection_init(move |value| async move {
+                    if header_ok {
+                        return Ok(Data::default());
+                    }
+                    let supplied = value
+                        .get("token")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if constant_time_token_eq(supplied.as_bytes(), expected_token.as_bytes()) {
+                        Ok(Data::default())
+                    } else {
+                        Err("missing or invalid dashboard token".into())
+                    }
+                })
+                .serve()
+        })
 }
 
 async fn dashboard_summary(State(state): State<IngestState>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, String)> {

@@ -1,167 +1,1214 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="ObservaLog Lite turns raw application logs into evidence-linked incident hypotheses. Run it locally and inspect every step.">
-<meta name="theme-color" content="#f4f2ec">
-<title>ObservaLog Lite — Find the failure in the evidence</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<style>
-:root{--paper:#f4f2ec;--ink:#171b1c;--muted:#6c7471;--line:#d8d9d1;--card:#fffefa;--acid:#c9fa62;--red:#e84b38;--blue:#436cfa;--dark:#171c1e;--dark2:#222a2c;--mono:"DM Mono",monospace;--sans:"DM Sans",sans-serif;--display:"Manrope",sans-serif}
-*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:85px}body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.55}a{color:inherit;text-decoration:none}button{font:inherit}.wrap{width:min(1200px,calc(100% - 44px));margin:0 auto}.topbar{height:74px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}.brand{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:-.04em}.brandmark{width:30px;height:30px;background:var(--ink);color:var(--acid);border-radius:8px;display:grid;place-items:center;font-family:var(--mono);font-size:15px}.brand small{font-weight:500;color:var(--muted);font-size:12px;letter-spacing:0;margin-left:2px}.nav{display:flex;gap:25px;align-items:center;font-size:12px;font-weight:600;color:#555e5b}.nav a:hover{color:var(--red)}.nav .navcta{background:var(--ink);color:#fff;padding:10px 14px;border-radius:999px}.hero{padding:76px 0 44px;display:grid;grid-template-columns:1fr 1fr;gap:42px;align-items:center}.kicker{font:11px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:#626a66;display:flex;gap:10px;align-items:center}.kicker:before{content:"";width:9px;height:9px;background:var(--red);border-radius:50%}h1,h2,h3,p{margin-top:0}h1{font:800 clamp(48px,6.5vw,82px)/.98 var(--display);letter-spacing:-.07em;margin:19px 0 22px;max-width:680px}h1 .highlight{background:var(--acid);padding:0 .1em;box-decoration-break:clone;-webkit-box-decoration-break:clone}.hero p{font-size:18px;color:#535c58;max-width:520px}.hero-actions{display:flex;gap:12px;flex-wrap:wrap;margin:26px 0 18px}.btn{display:inline-flex;align-items:center;gap:9px;border:1px solid var(--ink);border-radius:999px;padding:12px 17px;font-size:13px;font-weight:700;transition:transform .2s,background .2s}.btn:hover{transform:translateY(-2px)}.btn.dark{background:var(--ink);color:white}.btn.light{background:transparent}.btn .arrow{font-size:17px}.trustline{font:11px var(--mono);color:#707875}.hero-art{background:var(--dark);border-radius:24px;padding:18px;min-height:415px;position:relative;overflow:hidden;color:#d7dedb;box-shadow:0 20px 45px #1820231c}.arttop{display:flex;justify-content:space-between;align-items:center;font:10px var(--mono);color:#7c8886;border-bottom:1px solid #30383a;padding:0 2px 14px}.live{color:var(--acid);display:flex;align-items:center;gap:7px}.live:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--acid);box-shadow:0 0 10px #c9fa62}.flowcanvas{height:228px;position:relative;margin:15px 0}.wire{position:absolute;inset:0;width:100%;height:100%;opacity:.7}.node{position:absolute;background:#232d30;border:1px solid #465255;border-radius:10px;padding:11px 12px;min-width:120px;font:10px var(--mono);box-shadow:0 10px 20px #0003}.node b{display:block;font-size:11px;color:#eef3f1;margin-bottom:4px}.node small{color:#86928f}.node.n1{top:15px;left:4%}.node.n2{top:104px;left:32%}.node.n3{top:15px;right:5%;border-color:#a14b40}.node.n4{bottom:6px;right:14%;border-color:#6d813e}.pulse{width:8px;height:8px;display:inline-block;border-radius:50%;background:var(--red);margin-right:6px}.pulse.green{background:var(--acid)}.alertstrip{display:flex;gap:12px;align-items:center;border:1px solid #68433f;background:#302626;border-radius:10px;padding:12px}.alertstrip .alerticon{width:28px;height:28px;background:#f04c37;color:white;display:grid;place-items:center;border-radius:8px;font-weight:800}.alertstrip b{font:11px var(--mono);color:#f5c1b7}.alertstrip span{display:block;color:#9da8a5;font:10px var(--mono);margin-top:2px}.hero-note{position:absolute;bottom:15px;right:16px;color:#65716d;font:9px var(--mono)}
-.strip{border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding:18px 0;gap:12px}.stripitem{display:flex;align-items:center;gap:10px;font:11px var(--mono);color:#555e5b}.stripitem strong{font:700 18px var(--display);color:var(--ink)}.stripitem span{font-size:10px;color:var(--muted)}
-.section{padding:88px 0}.section.dark{background:var(--dark);color:#eff2ef}.section.dark .muted{color:#9aa5a0}.section-head{display:grid;grid-template-columns:1fr .8fr;gap:30px;align-items:end;margin-bottom:36px}.eyebrow{font:11px var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--red)}.section.dark .eyebrow{color:var(--acid)}h2{font:800 clamp(34px,4.3vw,55px)/1.05 var(--display);letter-spacing:-.065em;margin:10px 0 0;max-width:750px}.section-head p{color:var(--muted);max-width:490px;margin:0;font-size:15px}.introgrid{display:grid;grid-template-columns:1.1fr .9fr;gap:24px}.introstatement{font:700 24px/1.25 var(--display);letter-spacing:-.04em;padding:26px 28px;background:var(--acid);border-radius:18px;display:flex;align-items:center;min-height:220px}.introdetails{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mini{border:1px solid var(--line);border-radius:16px;padding:21px;background:transparent}.mini .icon{font:20px var(--mono);margin-bottom:17px}.mini b{display:block;font:700 15px var(--display);margin-bottom:5px}.mini p{font-size:12px;color:var(--muted);margin:0}.pipeline{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:28px 0 20px}.gate{border:1px solid #384346;background:#222b2d;border-radius:13px;padding:17px 14px;position:relative;min-height:150px}.gate .num{font:10px var(--mono);color:var(--acid)}.gate h3{font:700 16px var(--display);margin:14px 0 7px;letter-spacing:-.03em}.gate p{font-size:11px;color:#a7b1ad;margin:0}.gate:after{content:"↗";position:absolute;top:15px;right:15px;color:#687574}.gate:last-child{border-color:#a4c753;background:#29332a}.flowdetails{display:grid;grid-template-columns:1fr 1fr;gap:14px}.detailbox{border:1px solid #394346;border-radius:14px;padding:19px 20px}.detailbox h3{font:700 14px var(--display);margin-bottom:6px}.detailbox p{font-size:12px;color:#aab5b1;margin:0}.demo-section{padding:90px 0}.demo-layout{display:grid;grid-template-columns:.75fr 1.25fr;gap:32px;align-items:start}.scenario-list{display:flex;flex-direction:column;gap:9px}.scenario{padding:14px 16px;border:1px solid var(--line);border-radius:12px;text-align:left;background:transparent;cursor:pointer;transition:.2s}.scenario:hover{border-color:#9ca6a1}.scenario.active{background:var(--ink);color:white;border-color:var(--ink)}.scenario strong{display:block;font:700 13px var(--display)}.scenario small{display:block;color:var(--muted);font:10px var(--mono);margin-top:3px}.scenario.active small{color:#b6c0bc}.incident-demo{background:#1a2022;color:#e8efeb;border-radius:18px;overflow:hidden}.demohead{display:flex;justify-content:space-between;align-items:center;padding:18px 21px;border-bottom:1px solid #333c3e;font:10px var(--mono);color:#9aa6a2}.demo-content{padding:21px}.loglist{display:grid;gap:8px;font:11px var(--mono);margin-bottom:20px}.logline{display:flex;gap:10px;padding:9px 10px;border-radius:8px;background:#242c2e;color:#9ea9a5}.logline .time{color:#687572;white-space:nowrap}.logline .err{color:#ff806d}.logline .warn{color:#edc86a}.finding{border:1px solid #62743d;background:#29342a;border-radius:12px;padding:16px}.findinglabel{font:10px var(--mono);color:var(--acid);margin-bottom:9px}.finding h3{font:700 17px var(--display);margin-bottom:8px}.finding p{font-size:12px;color:#b6c2bb;margin-bottom:12px}.evidence{display:flex;flex-wrap:wrap;gap:7px}.tag{border:1px solid #47534a;border-radius:999px;padding:5px 8px;font:10px var(--mono);color:#ced7d1}.demo-foot{padding:14px 20px;border-top:1px solid #333c3e;display:flex;justify-content:space-between;align-items:center;color:#8b9692;font:10px var(--mono)}.demo-foot button{border:1px solid #3e4b4c;background:#222a2c;color:var(--acid);border-radius:8px;padding:8px 11px;cursor:pointer}
-.proofgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.proof{border:1px solid var(--line);border-radius:16px;padding:23px;background:var(--card)}.proof h3{font:700 16px var(--display);margin-bottom:8px}.proof p{font-size:12px;color:var(--muted);margin-bottom:16px}.proof pre{margin:0;white-space:pre-wrap;word-break:break-word;background:#1b2224;color:#c8d4cf;border-radius:11px;padding:16px;font:11px/1.7 var(--mono)}.proof .metriclabel{font:10px var(--mono);color:var(--red);margin-bottom:8px}.truth{margin-top:18px;background:#ece9e0;border:1px solid var(--line);padding:17px;border-radius:12px;font-size:12px;color:#555f5b}.quickstart{background:#e9e7df;border-top:1px solid #d5d5ce}.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:13px}.stepcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px}.stepnum{font:11px var(--mono);color:var(--red)}.stepcard h3{font:700 17px var(--display);margin:14px 0 8px}.stepcard p{font-size:12px;color:var(--muted);min-height:42px}.codeblock{background:#1a2022;color:#d5e0da;border-radius:11px;padding:14px;font:10px/1.8 var(--mono);overflow:auto;white-space:pre}.copybtn{margin-top:10px;background:transparent;border:1px solid var(--line);padding:8px 10px;border-radius:8px;font:10px var(--mono);cursor:pointer}.copybtn:hover{background:var(--ink);color:white}.accordion{margin-top:22px;border:1px solid var(--line);border-radius:15px;overflow:hidden}.accordion details{background:#f7f5ef;border-bottom:1px solid var(--line);padding:0 18px}.accordion details:last-child{border-bottom:0}.accordion summary{padding:16px 0;cursor:pointer;font-weight:700;font-size:13px}.accordion details p{font-size:12px;color:var(--muted)}.accordion code{font-family:var(--mono)}.lab{display:grid;grid-template-columns:1fr .9fr;gap:30px;align-items:center}.labbox{background:#fff;border:1px solid var(--line);border-radius:18px;padding:23px}.labstats{display:grid;grid-template-columns:1fr 1fr;gap:10px}.labstat{background:#f1efe9;border-radius:12px;padding:17px}.labstat b{display:block;font:800 28px var(--display);letter-spacing:-.05em}.labstat small{font:10px var(--mono);color:var(--muted)}.labcopy p{color:var(--muted)}.footer{padding:30px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;flex-wrap:wrap;gap:16px;color:var(--muted);font:11px var(--mono)}.footerlinks{display:flex;gap:18px}.footerlinks a:hover{color:var(--red)}.floatingtop{position:fixed;bottom:18px;right:18px;border:0;background:var(--ink);color:var(--acid);padding:11px 14px;border-radius:999px;font:11px var(--mono);cursor:pointer;opacity:0;pointer-events:none;transition:opacity .2;z-index:8}.floatingtop.show{opacity:1;pointer-events:auto}.mobilebar{display:none}
-.reveal{opacity:1;transform:none}.js .reveal{opacity:0;transform:translateY(18px);transition:opacity .6s ease,transform .6s cubic-bezier(.2,.7,.2,1)}.js .reveal.visible{opacity:1;transform:none}
-@media(max-width:900px){.hero{grid-template-columns:1fr;gap:28px;padding-top:55px}.hero-art{min-height:380px}.section-head{grid-template-columns:1fr;gap:14px}.introgrid,.demo-layout,.lab{grid-template-columns:1fr}.pipeline{grid-template-columns:repeat(3,1fr)}.flowdetails{grid-template-columns:1fr 1fr}.steps{grid-template-columns:1fr 1fr}.strip{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:600px){.wrap{width:calc(100% - 30px)}.nav{gap:12px}.nav a:not(.navcta){display:none}.hero{padding-top:40px}.hero p{font-size:16px}h1{font-size:53px}.hero-art{padding:14px;min-height:360px}.node{min-width:100px;padding:9px;font-size:9px}.node.n1{left:1%}.node.n2{left:26%;top:105px}.node.n3{right:1%}.node.n4{right:4%}.flowcanvas{height:200px}.section,.demo-section{padding:62px 0}.introdetails{grid-template-columns:1fr 1fr}.pipeline{grid-template-columns:1fr 1fr}.gate{min-height:130px}.flowdetails,.proofgrid,.steps{grid-template-columns:1fr}.logline{font-size:9px;gap:6px}.logline .time{font-size:9px}.demo-content{padding:14px}.stripitem strong{font-size:16px}.mobilebar{position:fixed;bottom:0;left:0;right:0;background:#f4f2ecf2;backdrop-filter:blur(10px);border-top:1px solid var(--line);padding:10px 14px;display:flex;justify-content:center;z-index:7}.mobilebar a{width:100%;text-align:center;background:var(--ink);color:white;border-radius:999px;padding:12px;font-size:12px;font-weight:700}.floatingtop{bottom:75px}.footer{padding-bottom:90px}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.js .reveal{transition:none;opacity:1;transform:none}}
-</style>
-<script>document.documentElement.classList.add('js')</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ObservaLog v1.0 — Deterministic Root-Cause & Incident Forensics</title>
+  <meta name="description" content="Rust-native 5-gate log intelligence, bottom-up semantic RCA, single-active connectors, and TimescaleDB forensics across millions of incidents.">
+  <meta property="og:title" content="ObservaLog v1.0 — Deterministic Incident Forensics">
+  <meta property="og:description" content="From immature native logs to root-cause clarity in milliseconds. No Kafka, no Redis, no LLM required.">
+  <meta property="og:type" content="website">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --surface-tint: #f0f5fc;
+      --line: #e2e8f0;
+      --line-strong: #cbd5e1;
+      --ink: #17212e;
+      --ink-2: #334155;
+      --muted: #5b6878;
+      --blue: #2563eb;
+      --blue-deep: #1e40af;
+      --blue-halo: rgba(37, 99, 235, 0.14);
+      --green: #15803d;
+      --green-soft: #dcfce7;
+      --red: #b91c1c;
+      --red-soft: #fee2e2;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --radius: 14px;
+      --radius-sm: 10px;
+      --shadow-sm: 0 1px 3px rgba(23, 33, 46, 0.04), 0 1px 2px rgba(23, 33, 46, 0.03);
+      --shadow-md: 0 12px 30px -12px rgba(23, 33, 46, 0.09), 0 2px 6px rgba(23, 33, 46, 0.04);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 12% 0%, rgba(37, 99, 235, 0.05), transparent 36%),
+        radial-gradient(circle at 88% 8%, rgba(21, 128, 61, 0.04), transparent 32%),
+        var(--bg);
+      color: var(--ink);
+      font-family: 'Manrope', ui-sans-serif, system-ui, -apple-system, sans-serif;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; cursor: pointer; }
+    pre, code, .mono { font-family: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    /* Topbar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 64px;
+      background: rgba(255, 255, 255, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--line);
+    }
+    .topbar-inner {
+      max-width: 1240px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      font-size: 16px;
+      color: var(--ink);
+      flex-shrink: 0;
+    }
+    .brand-mark {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--ink);
+      color: #ffffff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    }
+    .version-pill {
+      font-family: 'DM Mono', monospace;
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      padding: 3px 7px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      border: 1px solid var(--line);
+      color: var(--muted);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .nav a {
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .nav a:hover {
+      background: var(--surface-soft);
+      color: var(--ink);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* Cult Halo Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border-radius: 9px;
+      padding: 9px 15px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink);
+      transition: transform 0.15s ease, box-shadow 0.18s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .btn:hover {
+      border-color: var(--line-strong);
+      background: var(--surface-soft);
+      transform: translateY(-1px);
+    }
+    .btn-halo {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+      box-shadow: 0 1px 2px rgba(23, 33, 46, 0.18), 0 0 0 0 var(--blue-halo);
+    }
+    .btn-halo:hover {
+      background: #0f1722;
+      border-color: #0f1722;
+      box-shadow: 0 8px 20px -6px rgba(37, 99, 235, 0.35), 0 0 0 4px var(--blue-halo);
+    }
+    .btn-sm { padding: 7px 12px; font-size: 12px; }
+
+    /* Container & Sections */
+    .container {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+    section { padding: 52px 0; }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-family: 'DM Mono', monospace;
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--blue-deep);
+      margin-bottom: 12px;
+    }
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #16a34a;
+      box-shadow: 0 0 0 3px #dcfce7;
+      animation: pulse-dot 2.4s ease-in-out infinite;
+    }
+    @keyframes pulse-dot {
+      0%, 100% { box-shadow: 0 0 0 3px #dcfce7; }
+      50% { box-shadow: 0 0 0 6px rgba(22, 163, 74, 0.08); }
+    }
+
+    h1 {
+      margin: 0 0 16px;
+      font-size: clamp(32px, 4.4vw, 52px);
+      line-height: 1.04;
+      letter-spacing: -0.05em;
+      font-weight: 800;
+      color: var(--ink);
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: clamp(24px, 2.8vw, 32px);
+      line-height: 1.12;
+      letter-spacing: -0.04em;
+      font-weight: 800;
+      color: var(--ink);
+    }
+    h3 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .lead {
+      margin: 0 0 24px;
+      font-size: 16px;
+      color: var(--muted);
+      max-width: 56ch;
+      line-height: 1.65;
+    }
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 24px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    .section-sub {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      max-width: 52ch;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 46px 0 38px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+      gap: 28px;
+      align-items: center;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 26px;
+    }
+    .hero-specs {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .spec-pill {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      box-shadow: var(--shadow-sm);
+    }
+    .spec-pill strong {
+      display: block;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .spec-pill span {
+      display: block;
+      font-family: 'DM Mono', monospace;
+      font-size: 10px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* Cult Bento Card */
+    .tile, .card, .kpi-card, .hero > div, .connector-grid > div { min-width: 0; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+      overflow: hidden;
+    }
+    .card-elevated {
+      box-shadow: var(--shadow-md);
+      position: relative;
+    }
+    .card-elevated::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--ink), var(--blue));
+    }
+
+    /* Interactive Gate Card in Hero */
+    .gate-card-head {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .gate-card-head .mono {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .gate-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface-soft);
+    }
+    .gate-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink-2);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-family: 'DM Mono', monospace;
+      font-size: 11px;
+      transition: all 0.15s ease;
+    }
+    .gate-pill:hover { border-color: var(--line-strong); }
+    .gate-pill.active {
+      background: var(--surface-tint);
+      border-color: #7b9bc9;
+      color: var(--blue-deep);
+      font-weight: 500;
+    }
+    .gate-pill i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #16a34a;
+      display: inline-block;
+    }
+    .gate-body { padding: 18px 20px 20px; }
+    .gate-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      font-family: 'DM Mono', monospace;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .gate-title {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin: 0 0 6px;
+    }
+    .gate-desc {
+      margin: 0 0 14px;
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+    .gate-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+    .gate-stat {
+      background: var(--surface-soft);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 8px 10px;
+    }
+    .gate-stat small {
+      display: block;
+      font-family: 'DM Mono', monospace;
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .gate-stat strong {
+      display: block;
+      margin-top: 3px;
+      font-family: 'DM Mono', monospace;
+      font-size: 12px;
+      color: var(--ink);
+    }
+
+    /* Bento Showcase: Semantic RCA */
+    .bento-2 {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+      gap: 16px;
+    }
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface-soft);
+    }
+    .tab-btn {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink-2);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { border-color: var(--line-strong); }
+    .tab-btn.active {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+    }
+    .raw-log-box {
+      padding: 16px;
+      font-family: 'DM Mono', monospace;
+      font-size: 11.5px;
+      line-height: 1.65;
+      color: #e2e8f0;
+      background: #131b26;
+      border-radius: 10px;
+      margin: 16px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .log-note {
+      padding: 0 16px 16px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .finding-panel {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: 'DM Mono', monospace;
+      font-size: 10px;
+      font-weight: 500;
+      padding: 4px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      color: var(--ink-2);
+    }
+    .badge.danger { background: var(--red-soft); border-color: #fecaca; color: var(--red); }
+    .badge.ok { background: var(--green-soft); border-color: #bbf7d0; color: var(--green); }
+    .badge.blue { background: var(--surface-tint); border-color: #bfdbfe; color: var(--blue-deep); }
+    .conf-track {
+      height: 5px;
+      width: 100%;
+      background: var(--line);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .conf-fill {
+      height: 100%;
+      background: #16a34a;
+      transition: width 0.25s ease;
+    }
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    /* Scale Bento */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+    }
+    .kpi-card small {
+      display: block;
+      font-family: 'DM Mono', monospace;
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .kpi-card strong {
+      display: block;
+      margin: 8px 0 4px;
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      color: var(--ink);
+    }
+    .kpi-card span {
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .bento-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .tile {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+    }
+    .tile-meta {
+      font-family: 'DM Mono', monospace;
+      font-size: 10.5px;
+      color: var(--blue-deep);
+      margin-bottom: 8px;
+    }
+    .tile p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+
+    /* Connector Matrix */
+    .connector-grid {
+      display: grid;
+      grid-template-columns: 310px minmax(0, 1fr);
+      gap: 16px;
+    }
+    .connector-list {
+      display: grid;
+      gap: 8px;
+    }
+    .conn-item {
+      text-align: left;
+      width: 100%;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      transition: all 0.15s ease;
+    }
+    .conn-item:hover { border-color: var(--line-strong); background: var(--surface-soft); }
+    .conn-item.active {
+      border-color: #7b9bc9;
+      background: var(--surface-tint);
+      box-shadow: inset 3px 0 0 var(--blue);
+    }
+    .conn-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      display: block;
+    }
+    .conn-id {
+      font-family: 'DM Mono', monospace;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+
+    /* Quickstart */
+    .code-panel {
+      background: #131b26;
+      color: #e2e8f0;
+      border-radius: 10px;
+      padding: 13px 14px;
+      font-family: 'DM Mono', monospace;
+      font-size: 11.5px;
+      line-height: 1.6;
+      max-width: 100%;
+      overflow-x: auto;
+      margin: 12px 0;
+    }
+    .copy-btn {
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      color: var(--ink-2);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-family: 'DM Mono', monospace;
+      font-size: 11px;
+    }
+    .copy-btn:hover { background: var(--surface); border-color: var(--line-strong); }
+
+    .bento-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--line);
+      background: var(--surface);
+      padding: 26px 0;
+      margin-top: 24px;
+    }
+    .footer-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-family: 'DM Mono', monospace;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+    .footer-links a:hover { color: var(--ink); }
+
+    @media (max-width: 980px) {
+      .hero, .bento-2, .connector-grid { grid-template-columns: 1fr; }
+      .kpi-grid, .bento-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .bento-3 { grid-template-columns: 1fr; }
+      .nav { display: none; }
+    }
+    @media (max-width: 580px) {
+      .container, .topbar-inner, .footer-inner { padding: 0 16px; }
+      section { padding: 36px 0; }
+      .hero-specs, .kpi-grid, .bento-4, .gate-metrics { grid-template-columns: 1fr; }
+      .nav-actions .btn-gh { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .live-dot { animation: none; }
+      .btn, .conf-fill { transition: none; }
+    }
+  </style>
 </head>
 <body>
-<div class="wrap" id="top">
-<header class="topbar">
-<a class="brand" href="#"><span class="brandmark">O/</span>ObservaLog <small>LITE</small></a>
-<nav class="nav" aria-label="Main navigation"><a href="#how">The pipeline</a><a href="#demo">See an incident</a><a href="board.html">Live board</a><a href="#run">Run locally</a><a href="https://github.com/darshanredkar11/observalog/tree/lite/chaos-gate-3-5" class="navcta">Open source ↗</a></nav>
-</header>
-<main>
-<section class="hero">
-<div class="reveal">
-<div class="kicker">Open-source log intelligence · self-hosted</div>
-<h1>Your logs are telling a story.<br><span class="highlight">Find the signal.</span></h1>
-<p>ObservaLog Lite takes the logs your services already produce, preserves their evidence, connects explicit relationships, and surfaces likely failure explanations. No SDK. No Kafka. No LLM required in the runtime.</p>
-<div class="hero-actions"><a class="btn dark" href="#run">Run Lite locally <span class="arrow">↗</span></a><a class="btn light" href="#demo">Explore a sample incident <span class="arrow">↓</span></a></div>
-<div class="trustline">SELF-HOSTED · DURABLE PROCESSING · EVIDENCE-LINKED</div>
-</div>
-<div class="hero-art reveal" aria-label="Illustration of log evidence flowing through services to an incident">
-<div class="arttop"><span>INCIDENT FLOW / CHECKOUT</span><span class="live">SIGNAL FOUND</span></div>
-<div class="flowcanvas">
-<svg class="wire" viewBox="0 0 500 228" fill="none" preserveAspectRatio="none" aria-hidden="true"><path d="M92 65 C142 65 150 115 240 115 S335 65 405 65" stroke="#556362" stroke-width="1.5" stroke-dasharray="5 5"/><path d="M240 115 C300 115 330 165 392 165" stroke="#7f9e56" stroke-width="1.5" stroke-dasharray="5 5"/><circle cx="240" cy="115" r="4" fill="#c9fa62"/><circle cx="405" cy="65" r="4" fill="#e84b38"/></svg>
-<div class="node n1"><b><span class="pulse green"></span>checkout-api</b><small>order created</small></div>
-<div class="node n2"><b><span class="pulse"></span>payment-gw</b><small>HTTP 429 · retries</small></div>
-<div class="node n3"><b><span class="pulse"></span>provider</b><small>rate limited</small></div>
-<div class="node n4"><b><span class="pulse green"></span>incident signal</b><small>deadline cascade</small></div>
-</div>
-<div class="alertstrip"><div class="alerticon">!</div><div><b>UPSTREAM RATE LIMIT LIKELY</b><span>3 evidence links · downstream timeout</span></div></div>
-<div class="hero-note">SAMPLE DATA · NOT A LIVE SYSTEM</div>
-</div>
-</section>
-<div class="strip reveal">
-<div class="stripitem"><strong>5</strong><div>Processing gates<span>durable stages</span></div></div><div class="stripitem"><strong>0</strong><div>Required app SDKs<span>use existing logs</span></div></div><div class="stripitem"><strong>31</strong><div>Functional classes<span>incident corpus</span></div></div><div class="stripitem"><strong>25k</strong><div>Default corpus<span>repeatable seed</span></div></div>
-</div>
-<section class="section reveal" id="about">
-<div class="section-head"><div><div class="eyebrow">First, the plain-English version</div><h2>Not another dashboard.<br>A second look at your logs.</h2></div><p>Logs are scattered across services and formats. During an incident, the hard part is not finding a red line—it is understanding which events are connected, what they support, and what remains uncertain.</p></div>
-<div class="introgrid">
-<div class="introstatement">Lite keeps the original evidence close, connects only what it can justify, and turns deterministic signals into reviewable incident hypotheses.</div>
-<div class="introdetails">
-<div class="mini"><div class="icon">⌁</div><b>Bring what you have</b><p>Application, container and file logs. No instrumentation retrofit.</p></div>
-<div class="mini"><div class="icon">⟷</div><b>Keep connections honest</b><p>Trace, request, entity and parent/child edges remain distinct.</p></div>
-<div class="mini"><div class="icon">◎</div><b>Inspect the evidence</b><p>Findings are hypotheses, with references and limitations.</p></div>
-<div class="mini"><div class="icon">▣</div><b>Own the runtime</b><p>Self-hosted components, durable work, no cloud AI dependency.</p></div>
-</div>
-</div>
-</section>
-<section class="section dark reveal" id="how">
-<div class="section-head"><div><div class="eyebrow">Inside the engine</div><h2>Five gates. Each has one job.</h2></div><p class="muted">Every stage works from durable queue items. It can retry, recover, and advance transactionally—without an unbounded in-memory queue.</p></div>
-<div class="pipeline">
-<div class="gate"><div class="num">01 / NORMALIZE</div><h3>Shape the event</h3><p>Map formats into a canonical event. Preserve original text and provenance.</p></div>
-<div class="gate"><div class="num">02 / QUALITY</div><h3>Expose uncertainty</h3><p>Missing, inferred, unmapped or conflicting fields are marked—not invented.</p></div>
-<div class="gate"><div class="num">03 / CORRELATE</div><h3>Connect evidence</h3><p>Trace, request, entity and parent/child relationships stay separate.</p></div>
-<div class="gate"><div class="num">04 / DETECT</div><h3>Find signals</h3><p>Errors, failed outcomes, latency, retries and invariant signals.</p></div>
-<div class="gate"><div class="num">05 / REASON</div><h3>Explain a likely cause</h3><p>Evidence-linked hypotheses, alternatives, uncertainty and limitations.</p></div>
-</div>
-<div class="flowdetails">
-<div class="detailbox"><h3>Durability built into the path</h3><p>TimescaleDB journal · leased work · retry/backoff · idempotent processing · bounded queue · recovery.</p></div>
-<div class="detailbox"><h3>Small, deliberate runtime</h3><p>Fluent Bit → HTTP ingest/brain → TimescaleDB. No Kafka, Redis/Valkey or LLM on the ingestion path.</p></div>
-</div>
-</section>
-<section class="demo-section reveal" id="demo">
-<div class="section-head"><div><div class="eyebrow">See, don't just read</div><h2>Choose a failure.<br>Follow the evidence.</h2></div><p>These are synthetic events. Click a scenario to see how the signal changes and what the system can reasonably infer.</p></div>
-<div class="demo-layout">
-<div class="scenario-list" role="tablist" aria-label="Incident scenarios">
-<button class="scenario active" data-scenario="rate" role="tab" aria-selected="true"><strong>Provider throttling</strong><small>Payment cascade · HTTP 429</small></button>
-<button class="scenario" data-scenario="db" role="tab" aria-selected="false"><strong>Database contention</strong><small>Lock wait · pool exhaustion</small></button>
-<button class="scenario" data-scenario="deploy" role="tab" aria-selected="false"><strong>Release regression</strong><small>Error rate rises after change</small></button>
-</div>
-<div class="incident-demo">
-<div class="demohead"><span>INCIDENT EXPLORER / SYNTHETIC</span><span class="live" id="demo-status">HYPOTHESIS</span></div>
-<div class="demo-content"><div class="loglist" id="logs"></div><div class="finding" id="finding"></div></div>
-<div class="demo-foot"><span>Signal confidence is not causal proof.</span><button id="nextScenario">Next scenario ↗</button></div>
-</div>
-</section>
-<section class="section reveal" id="evidence">
-<div class="section-head"><div><div class="eyebrow">Operational transparency</div><h2>Measure what happened.<br>Don't trust a green badge.</h2></div><p>Lite currently exposes health and collector metrics. Findings and queue state are inspected in the database, so here is what to check.</p></div>
-<div class="proofgrid">
-<div class="proof"><div class="metriclabel">01 / COLLECTOR</div><h3>Fluent Bit's own metrics</h3><p>Check the collector endpoint. Metric names depend on the installed build.</p><pre>curl -s http://localhost:2020/api/v1/metrics/prometheus</pre></div>
-<div class="proof"><div class="metriclabel">02 / HEALTH</div><h3>Brain is responding</h3><p>Health proves the process responds—not that all stages have drained.</p><pre>curl -i http://localhost:4000/health</pre></div>
-<div class="proof"><div class="metriclabel">03 / JOURNAL</div><h3>Accepted versus persisted</h3><p>Compare your sent record count with the raw journal.</p><pre>SELECT count(*) FROM lite_raw_records;</pre></div>
-<div class="proof"><div class="metriclabel">04 / FINDINGS</div><h3>Review the evidence links</h3><p>Findings are currently available directly in TimescaleDB.</p><pre>SELECT title, likely_cause, confidence,
-       affected_services, occurrence_count,
-       first_seen, last_seen, evidence
-FROM lite_findings
-ORDER BY last_seen DESC LIMIT 20;</pre></div>
-</div>
-<div class="truth"><strong>Accuracy is a separate evaluation.</strong> To measure detection quality, compare against isolated ground truth: true/false positives and negatives, root cause versus symptoms, service and tenant isolation, evidence quality, confidence and detection delay. Do not ingest the evaluator labels.</div>
-</section>
-<section class="section quickstart reveal" id="run">
-<div class="section-head"><div><div class="eyebrow">Get hands-on</div><h2>Run it on your machine.<br>Send one log. Inspect it.</h2></div><p>Quick path for local exploration. Docker Compose is currently the supported local stack. Ports bind to localhost; use private networking or TLS ingress before remote exposure.</p></div>
-<div class="steps">
-<div class="stepcard"><div class="stepnum">STEP 01 / GET THE SOURCE</div><h3>Clone Lite</h3><p>Get the branch that contains the standalone runtime.</p><pre class="codeblock">git clone https://github.com/darshanredkar11/observalog.git
-cd observalog
-git checkout lite/chaos-gate-3-5</pre><button class="copybtn" data-copy="git clone https://github.com/darshanredkar11/observalog.git\ncd observalog\ngit checkout lite/chaos-gate-3-5">Copy commands</button></div>
-<div class="stepcard"><div class="stepnum">STEP 02 / CONFIGURE</div><h3>Set a secret</h3><p>Copy the example environment file and replace the ingest token with a random secret (at least 24 bytes).</p><pre class="codeblock">cp .env.example .env
-# edit LITE_INGEST_TOKEN
-set -a; . ./.env; set +a</pre><button class="copybtn" data-copy="cp .env.example .env\n# edit LITE_INGEST_TOKEN\nset -a; . ./.env; set +a">Copy commands</button></div>
-<div class="stepcard"><div class="stepnum">STEP 03 / START</div><h3>Bring up the stack</h3><p>Build and start the three local components. Check health before sending.</p><pre class="codeblock">docker compose up -d --build
-curl -fsS http://localhost:4000/health</pre><button class="copybtn" data-copy="docker compose up -d --build\ncurl -fsS http://localhost:4000/health">Copy commands</button></div>
-</div>
-<div class="accordion">
-<details><summary>Send a sample event to the raw ingest endpoint</summary><p>A successful HTTP 202 means the raw record and its first work item were committed durably.</p><pre class="codeblock">curl -X POST http://localhost:4000/ingest/raw \
-  -H 'Content-Type: application/x-ndjson' \
-  -H "X-ObservaLog-Token: $LITE_INGEST_TOKEN" \
-  -H 'X-ObservaLog-Source: checkout-service' \
-  --data-binary '{"timestamp":"2026-11-25T12:00:00Z","level":"ERROR","service":"checkout","trace_id":"t-001","message":"Payment provider timed out","error_code":"UPSTREAM_TIMEOUT"}'</pre><button class="copybtn" data-copy="curl -X POST http://localhost:4000/ingest/raw \\n  -H 'Content-Type: application/x-ndjson' \\n  -H \"X-ObservaLog-Token: $LITE_INGEST_TOKEN\" \\n  -H 'X-ObservaLog-Source: checkout-service' \\n  --data-binary '{\"timestamp\":\"2026-11-25T12:00:00Z\",\"level\":\"ERROR\",\"service\":\"checkout\",\"trace_id\":\"t-001\",\"message\":\"Payment provider timed out\",\"error_code\":\"UPSTREAM_TIMEOUT\"}'">Copy sample</button></details>
-<details><summary>Tail local files automatically</summary><p>Fluent Bit tails <code>./var/logs/*.log</code>. Container stdout/stderr is also tailed on Linux hosts where Docker logs are accessible.</p><pre class="codeblock">mkdir -p ./var/logs
-echo '{"timestamp":"2026-11-25T12:00:00Z","level":"INFO","service":"demo","message":"hello from file"}' >> ./var/logs/demo.log</pre><button class="copybtn" data-copy="mkdir -p ./var/logs\necho '{\"timestamp\":\"2026-11-25T12:00:00Z\",\"level\":\"INFO\",\"service\":\"demo\",\"message\":\"hello from file\"}' >> ./var/logs/demo.log">Copy sample</button></details>
-<details><summary>Check the queue and persistence after ingest</summary><p>Inspect the schema, then check queued, leased, completed and dead work. The brain has no findings dashboard/API yet.</p><pre class="codeblock">docker compose exec timescaledb psql -U observalog -d observalog -c "\\d lite_gate_work"</pre></details>
-<details><summary>Need the deeper technical guide?</summary><p>Go to the <a href="https://github.com/darshanredkar11/observalog/blob/lite/chaos-gate-3-5/docs/lite/README.md">Gate & architecture documentation</a> for implementation detail, contracts and test evidence.</p></details>
-</div>
-</section>
-<section class="section reveal" id="lab">
-<div class="section-head"><div><div class="eyebrow">Built to be challenged</div><h2>A repeatable incident lab,<br>not a random log dump.</h2></div><p>Generate controlled incidents, repeat the same seed, vary arrival order, and evaluate the reasoning separately from the ingested stream.</p></div>
-<div class="lab">
-<div class="labbox"><div class="labstats"><div class="labstat"><b>22</b><small>SCENARIO STREAMS</small></div><div class="labstat"><b>31</b><small>FUNCTIONAL CLASSES</small></div><div class="labstat"><b>25k</b><small>DEFAULT BASE EVENTS</small></div><div class="labstat"><b>4%</b><small>DEFAULT DUPLICATES</small></div></div></div>
-<div class="labcopy"><p>Seeded generation makes test streams reproducible. The corpus includes ordering disorder, duplicate records, missing metadata, cross-service relationships, tenant boundaries, resource pressure and business invariants.</p><pre class="codeblock">python3 tests/incident_lab/mega_corpus.py --list
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12h4l3-7 4 14 3-7h4"/>
+          </svg>
+        </span>
+        <span>ObservaLog</span>
+        <span class="version-pill">v1.0.0</span>
+      </a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="#pipeline">Pipeline</a>
+        <a href="#semantic">Semantic RCA</a>
+        <a href="#scale">TimescaleDB</a>
+        <a href="#connectors">Connectors</a>
+        <a href="#quickstart">Quickstart</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-sm btn-gh" href="https://github.com/darshanredkar11/observalog">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>
+          </svg>
+          GitHub
+        </a>
+        <a class="btn btn-sm btn-halo" href="./app/">
+          Open Console
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <path d="M5 12h14M13 5l7 7-7 7"/>
+          </svg>
+        </a>
+      </div>
+    </div>
+  </header>
 
-python3 tests/incident_lab/mega_corpus.py \
-  --count 25000 --seed 20261126 \
-  --duplicate-rate 0.04 \
-  --output /tmp/observalog-mega-corpus</pre><div class="hero-actions"><a class="btn dark" href="https://github.com/darshanredkar11/observalog/tree/lite/chaos-gate-3-5/tests/incident_lab">Explore Incident Lab ↗</a><a class="btn light" href="https://github.com/darshanredkar11/observalog/blob/lite/chaos-gate-3-5/tests/incident_lab/mega_corpus.py">Generator source ↗</a></div></div>
-</div>
-</section>
-<section class="section reveal">
-<div class="section-head"><div><div class="eyebrow">Honest boundaries</div><h2>What Lite can—and can't—say.</h2></div><p>Trust comes from knowing where the evidence ends.</p></div>
-<div class="proofgrid"><div class="proof"><h3>Hypotheses, not verdicts</h3><p>Correlations and deterministic signals can suggest a cause. They cannot guarantee causality.</p></div><div class="proof"><h3>No live findings UI (yet)</h3><p>Use SQL to review findings and queue state. The site does not simulate a live dashboard.</p></div><div class="proof"><h3>Keep ingestion private</h3><p>Token authentication is not encryption. The endpoint is HTTP; don't expose it publicly without trusted network or TLS.</p></div><div class="proof"><h3>Evaluator truth stays separate</h3><p>Known labels are for evaluation only. They must never enter the live brain's ingest path.</p></div></div>
-</section>
-</main>
-<footer class="footer"><span>ObservaLog Lite · Standalone branch · Not merged into main</span><div class="footerlinks"><a href="https://github.com/darshanredkar11/observalog/tree/lite/chaos-gate-3-5">Source</a><a href="https://github.com/darshanredkar11/observalog/blob/lite/chaos-gate-3-5/docs/lite/README.md">Docs</a><a href="#top">Back to top ↑</a></div></footer>
-</div>
-<div class="mobilebar"><a href="#run">Run ObservaLog Lite locally ↗</a></div><button class="floatingtop" id="topbtn">↑ Top</button>
-<script>
-const demoData={
-rate:{title:"Provider rate limiting is the likely upstream trigger",cause:"A payment dependency throttles requests. Retries amplify the wait; checkout requests then expire. The evidence points upstream, but does not prove the provider alone caused every failure.",lines:[["12:03:18.112","INFO","checkout","Order accepted · trace 7f2"],["12:03:18.161","ERROR","payment","Provider response HTTP 429"],["12:03:18.201","WARN","payment","Retry 4/5 · backoff scheduled"],["12:03:18.955","ERROR","checkout","Payment deadline exceeded"]],tags:["HTTP 429","Retry marker","Deadline exceeded","3 linked evidence events"]},
-db:{title:"Database lock contention is the likely bottleneck",cause:"A transaction waits on a lock while the connection pool fills. Requests stall and eventually time out. Lock wait and pool pressure are supporting signals—not a full query-level diagnosis.",lines:[["12:14:02.008","WARN","orders-db","Lock wait duration 2.4s"],["12:14:02.101","ERROR","orders-api","Pool acquisition timeout"],["12:14:02.203","WARN","orders-api","Requests queueing · pool 100%"],["12:14:03.014","ERROR","orders-api","Request deadline exceeded"]],tags:["Lock wait","Pool exhaustion","Request timeout","Service relationship"]},
-deploy:{title:"A recent configuration/release change may be related",cause:"Errors appear in the changed service after a release marker, while the previous baseline was healthy. Temporal ordering can support a regression hypothesis, but time proximity is not proof of causation.",lines:[["12:29:00.000","INFO","release","Deploy version 2.8.4"],["12:29:04.120","ERROR","catalog","Null field · mapping failure"],["12:29:05.300","ERROR","catalog","Request failure outcome"],["12:29:06.030","WARN","catalog","Retry rate increasing"]],tags:["Release marker","Error outcome","Retry increase","Baseline comparison needed"]}};
-function renderDemo(key){const d=demoData[key];document.getElementById("logs").innerHTML=d.lines.map(([time,level,service,msg])=>'<div class="logline"><span class="time">'+time+'</span><span class="'+(level==="ERROR"?"err":level==="WARN"?"warn":"")+'">'+level+'</span><span>'+service+'</span><span>'+msg+'</span></div>').join("");document.getElementById("finding").innerHTML='<div class="findinglabel">LIKELY CAUSE / REVIEWABLE HYPOTHESIS</div><h3>'+d.title+'</h3><p>'+d.cause+'</p><div class="evidence">'+d.tags.map(t=>'<span class="tag">'+t+'</span>').join("")+'</div>';document.querySelectorAll(".scenario").forEach(b=>{const active=b.dataset.scenario===key;b.classList.toggle("active",active);b.setAttribute("aria-selected",active?"true":"false")})}
-document.querySelectorAll(".scenario").forEach(b=>b.addEventListener("click",()=>renderDemo(b.dataset.scenario)));
-let current=0;document.getElementById("nextScenario").addEventListener("click",()=>{current=(current+1)%3;renderDemo(["rate","db","deploy"][current])});renderDemo("rate");
-document.querySelectorAll("[data-copy]").forEach(btn=>btn.addEventListener("click",async()=>{try{await navigator.clipboard.writeText(btn.dataset.copy);const old=btn.textContent;btn.textContent="Copied ✓";setTimeout(()=>btn.textContent=old,1200)}catch(e){btn.textContent="Copy unavailable"}}));
-const obs=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){e.target.classList.add("visible");obs.unobserve(e.target)}}),{threshold:.12});document.querySelectorAll(".reveal").forEach(el=>obs.observe(el));
-const topBtn=document.getElementById("topbtn");window.addEventListener("scroll",()=>topBtn.classList.toggle("show",window.scrollY>700));topBtn.addEventListener("click",()=>window.scrollTo({top:0,behavior:"smooth"}));
-</script>
+  <main class="container" id="top">
+    <section class="hero" id="pipeline">
+      <div>
+        <div class="eyebrow"><span class="live-dot"></span>Release 1.0 · Deterministic Incident Intelligence</div>
+        <h1>Root-cause clarity for messy production logs.</h1>
+        <p class="lead">
+          ObservaLog compiles ingestion, semantic native-log parsing, Welford anomaly scoring, and 3-hop causal graph localization into one Rust binary backed by durable TimescaleDB hypertables — with zero Kafka, Redis, or LLM latency.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-halo" href="./app/">
+            Launch Forensics Console
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M7 17L17 7M9 7h8v8"/>
+            </svg>
+          </a>
+          <a class="btn" href="#quickstart">Run Natively</a>
+          <a class="btn" href="https://github.com/darshanredkar11/observalog/releases/tag/v1.0.0">Release v1.0.0</a>
+        </div>
+        <div class="hero-specs">
+          <div class="spec-pill">
+            <strong>5 Gates</strong>
+            <span>SKIP LOCKED queue</span>
+          </div>
+          <div class="spec-pill">
+            <strong>1.0 ms</strong>
+            <span>TimescaleDB p50</span>
+          </div>
+          <div class="spec-pill">
+            <strong>0 LLMs</strong>
+            <span>Pure-Rust RCA</span>
+          </div>
+          <div class="spec-pill">
+            <strong>5 Sources</strong>
+            <span>Single-active hub</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card card-elevated" aria-live="polite">
+        <div class="gate-card-head">
+          <strong style="font-size:13px;letter-spacing:-0.02em;">Interactive Five-Gate Pipeline</strong>
+          <span class="mono">PG 16 · TIMESCALEDB · RUST</span>
+        </div>
+        <div class="gate-pills" role="tablist" aria-label="Pipeline stages">
+          <button class="gate-pill active" data-gate="normalize" role="tab" aria-selected="true"><i></i>01 normalize</button>
+          <button class="gate-pill" data-gate="quality" role="tab" aria-selected="false"><i></i>02 quality</button>
+          <button class="gate-pill" data-gate="correlate" role="tab" aria-selected="false"><i></i>03 correlate</button>
+          <button class="gate-pill" data-gate="detect" role="tab" aria-selected="false"><i></i>04 detect</button>
+          <button class="gate-pill" data-gate="reason" role="tab" aria-selected="false"><i></i>05 reason</button>
+        </div>
+        <div class="gate-body" id="gateDetail"></div>
+      </div>
+    </section>
+
+    <section id="semantic">
+      <div class="section-header">
+        <div>
+          <div class="eyebrow">Immature & Native-Language Logs</div>
+          <h2>Bottom-up semantic parsing without regex fragility.</h2>
+        </div>
+        <p class="section-sub">
+          Wrappers bury real failures at the bottom of stack traces while uninstrumented services log prose without trace headers. ObservaLog extracts innermost causes, infers dependency edges, and suppresses negated health checks in pure Rust.
+        </p>
+      </div>
+
+      <div class="bento-2">
+        <div class="card">
+          <div class="tab-bar" role="tablist" aria-label="Semantic log scenarios">
+            <button class="tab-btn active" data-scn="java" role="tab" aria-selected="true">Java Chain + 40P01</button>
+            <button class="tab-btn" data-scn="go" role="tab" aria-selected="false">Unstructured Go Println</button>
+            <button class="tab-btn" data-scn="neg" role="tab" aria-selected="false">Negated Health Check</button>
+          </div>
+          <pre class="raw-log-box" id="scnRaw"></pre>
+          <div class="log-note" id="scnNote"></div>
+        </div>
+
+        <div class="card finding-panel" aria-live="polite">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <span class="badge danger" id="scnCategory"></span>
+              <span class="mono" style="font-size:11px;color:var(--muted);" id="scnSignature"></span>
+            </div>
+            <h3 style="font-size:18px;letter-spacing:-0.03em;margin-bottom:8px;" id="scnTitle"></h3>
+            <p style="margin:0;font-size:13.5px;color:var(--muted);line-height:1.65;" id="scnCause"></p>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;font-family:'DM Mono',monospace;font-size:11px;color:var(--muted);">
+              <span>DETECTION CONFIDENCE</span>
+              <strong style="color:var(--ink);" id="scnConfLabel"></strong>
+            </div>
+            <div class="conf-track"><div class="conf-fill" id="scnConfBar"></div></div>
+          </div>
+          <div class="tag-row" id="scnTags"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="scale">
+      <div class="section-header">
+        <div>
+          <div class="eyebrow">Durable Storage Architecture</div>
+          <h2>Millisecond forensics across months &amp; millions.</h2>
+        </div>
+        <p class="section-sub">
+          Verified locally against 1,000,004 incidents spanning 4.5 months on PostgreSQL 16.14 + native TimescaleDB 2.32.1 with keyset cursor pagination, columnar compression, and chunk skipping.
+        </p>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <small>DATASET VERIFIED</small>
+          <strong>1,000,004</strong>
+          <span>Historical findings across 4.5 months</span>
+        </div>
+        <div class="kpi-card">
+          <small>PAGE 1 LATENCY</small>
+          <strong>1.0 ms</strong>
+          <span>Median TimescaleDB keyset query</span>
+        </div>
+        <div class="kpi-card">
+          <small>4-MONTH DEEP CURSOR</small>
+          <strong>1.6 ms</strong>
+          <span>Zero OFFSET scan penalty on older chunks</span>
+        </div>
+        <div class="kpi-card">
+          <small>TEXT SEARCH (GIN)</small>
+          <strong>9.2 ms</strong>
+          <span>pg_trgm substring match across 1M rows</span>
+        </div>
+      </div>
+
+      <div class="bento-3">
+        <div class="tile">
+          <div class="tile-meta">lite_event_index · 1d chunks</div>
+          <h3>Compressed Event Projection</h3>
+          <p>Segmented by <code>(service, tenant_id)</code> and compressed after 7 days with chunk skipping enabled on <code>id</code>. Plain PostgreSQL 16 works seamlessly if TimescaleDB is absent.</p>
+        </div>
+        <div class="tile">
+          <div class="tile-meta">lite_signals · 7d chunks</div>
+          <h3>High-Speed Signal Store</h3>
+          <p>Tracks Welford z-score &amp; EWMA anomalies, structural template fingerprints, semantic failure flags, and retry counters with 7-day compression policy.</p>
+        </div>
+        <div class="tile">
+          <div class="tile-meta">lite_findings · 30d chunks</div>
+          <h3>Keyset Incident Archive</h3>
+          <p>Uses <code>approximate_row_count('lite_findings')</code> plus GIN indexes on <code>affected_services</code>, <code>title</code>, and <code>likely_cause</code> for instant page jumps.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="connectors">
+      <div class="section-header">
+        <div>
+          <div class="eyebrow">Telemetry Acquisition</div>
+          <h2>Single-active five-connector hub.</h2>
+        </div>
+        <p class="section-sub">
+          Backend environment secrets stay outside the browser. Switch telemetry sources cleanly from the Console or GraphQL; inactive routes return <code>HTTP 409 Conflict</code> to prevent split ingestion.
+        </p>
+      </div>
+
+      <div class="connector-grid">
+        <div class="connector-list" role="tablist" aria-label="Ingest connectors">
+          <button class="conn-item active" data-conn="kubernetes_fluentbit" role="tab" aria-selected="true">
+            <div>
+              <span class="conn-name">Kubernetes / Fluent Bit</span>
+              <span class="conn-id">kubernetes_fluentbit</span>
+            </div>
+            <span class="badge ok">Push</span>
+          </button>
+          <button class="conn-item" data-conn="prometheus" role="tab" aria-selected="false">
+            <div>
+              <span class="conn-name">Prometheus / Alertmanager</span>
+              <span class="conn-id">prometheus</span>
+            </div>
+            <span class="badge blue">Push+Poll</span>
+          </button>
+          <button class="conn-item" data-conn="splunk" role="tab" aria-selected="false">
+            <div>
+              <span class="conn-name">Splunk HEC / Search</span>
+              <span class="conn-id">splunk</span>
+            </div>
+            <span class="badge blue">Push+Poll</span>
+          </button>
+          <button class="conn-item" data-conn="otlp_http" role="tab" aria-selected="false">
+            <div>
+              <span class="conn-name">OpenTelemetry OTLP / HTTP</span>
+              <span class="conn-id">otlp_http</span>
+            </div>
+            <span class="badge ok">Push</span>
+          </button>
+          <button class="conn-item" data-conn="generic_webhook" role="tab" aria-selected="false">
+            <div>
+              <span class="conn-name">Generic Webhook / Poller</span>
+              <span class="conn-id">generic_webhook</span>
+            </div>
+            <span class="badge blue">Push+Poll</span>
+          </button>
+        </div>
+
+        <div class="card finding-panel" id="connDetail" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section id="quickstart">
+      <div class="section-header">
+        <div>
+          <div class="eyebrow">Native Developer Workflow</div>
+          <h2>Build, verify, and run without containers.</h2>
+        </div>
+        <p class="section-sub">
+          PostgreSQL 16 (with optional TimescaleDB extension), Rust stable, and Node.js 22+ are all you need locally.
+        </p>
+      </div>
+
+      <div class="bento-3">
+        <div class="tile">
+          <div class="tile-meta">STEP 01 · BUILD &amp; VERIFY</div>
+          <h3>Compile Brain &amp; Console</h3>
+          <pre class="code-panel">git clone https://github.com/darshanredkar11/observalog.git
+cd observalog
+make build &amp;&amp; make test</pre>
+          <button class="copy-btn" data-copy="git clone https://github.com/darshanredkar11/observalog.git&#10;cd observalog&#10;make build &amp;&amp; make test">Copy commands</button>
+        </div>
+        <div class="tile">
+          <div class="tile-meta">STEP 02 · RUN LOCALLY</div>
+          <h3>Start Brain &amp; Forensics UI</h3>
+          <pre class="code-panel">export DATABASE_URL="postgres://$USER@localhost:5432/observalog"
+export LITE_INGEST_TOKEN="replace-with-24-char-secret-token"
+make run-brain   # :4000
+make run-ui      # :4173</pre>
+          <button class="copy-btn" data-copy="export DATABASE_URL=&quot;postgres://$USER@localhost:5432/observalog&quot;&#10;export LITE_INGEST_TOKEN=&quot;replace-with-24-char-secret-token&quot;&#10;make run-brain">Copy setup</button>
+        </div>
+        <div class="tile">
+          <div class="tile-meta">STEP 03 · SEND TELEMETRY</div>
+          <h3>Test Semantic Ingest</h3>
+          <pre class="code-panel">curl -fsS -X POST http://127.0.0.1:4000/ingest/raw \
+  -H "X-ObservaLog-Token: $LITE_INGEST_TOKEN" \
+  -H "Content-Type: application/x-ndjson" \
+  --data-binary '{"service":"checkout","level":"ERROR","message":"order-42 failed: Caused by: SQLSTATE 40P01"}'</pre>
+          <button class="copy-btn" data-copy="curl -fsS -X POST http://127.0.0.1:4000/ingest/raw -H &quot;X-ObservaLog-Token: $LITE_INGEST_TOKEN&quot; -H &quot;Content-Type: application/x-ndjson&quot; --data-binary '{&quot;service&quot;:&quot;checkout&quot;,&quot;level&quot;:&quot;ERROR&quot;,&quot;message&quot;:&quot;order-42 failed: Caused by: SQLSTATE 40P01&quot;}'">Copy cURL</button>
+        </div>
+      </div>
+    </section>
+
+    <section style="padding-top:12px;">
+      <div class="bento-4">
+        <div class="tile">
+          <div class="tile-meta">BOUNDARY 01</div>
+          <h3>Durable Acknowledgment</h3>
+          <p>HTTP 202 is sent only after raw journal and Gate 01 work commit to PostgreSQL.</p>
+        </div>
+        <div class="tile">
+          <div class="tile-meta">BOUNDARY 02</div>
+          <h3>No Hallucinated IDs</h3>
+          <p>Prose fallback extracts explicit hints (<code>trace=</code>, <code>req-</code>, <code>order-</code>) and flags them.</p>
+        </div>
+        <div class="tile">
+          <div class="tile-meta">BOUNDARY 03</div>
+          <h3>Secret Isolation</h3>
+          <p>Connector URLs and API tokens load solely from backend env vars; zero browser exposure.</p>
+        </div>
+        <div class="tile">
+          <div class="tile-meta">BOUNDARY 04</div>
+          <h3>Reviewable Hypotheses</h3>
+          <p>Every finding links primary evidence IDs, alternatives, and confidence — never black-box guesses.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <span>ObservaLog v1.0.0 · Deterministic Root-Cause &amp; Incident Forensics</span>
+      <div class="footer-links">
+        <a href="./app/">Live Console (/app/)</a>
+        <a href="./board.html">Standalone Board</a>
+        <a href="https://github.com/darshanredkar11/observalog">Source (main)</a>
+        <a href="https://github.com/darshanredkar11/observalog/blob/main/docs/lite/README.md">Architecture Docs</a>
+        <a href="https://github.com/darshanredkar11/observalog/releases/tag/v1.0.0">v1.0.0 Release</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const GATES = {
+      normalize: {
+        step: "GATE 01 · normalize_one",
+        module: "adapter.rs · connectors.rs",
+        title: "Universal Canonical Ingestion",
+        desc: "Parses JSON lines, nested OTLP ResourceLogs, Splunk HEC events, Alertmanager webhooks, and unstructured text. Sanitizes NUL bytes and preserves raw_text and source provenance losslessly.",
+        stats: [
+          ["COMMIT GUARANTEE", "Atomic 202 ACK"],
+          ["PAYLOAD LIMIT", "16 MB / request"],
+          ["PROVENANCE", "Preserved JSONB"]
+        ]
+      },
+      quality: {
+        step: "GATE 02 · quality_one",
+        module: "gates.rs · model.rs",
+        title: "Mapping Confidence & Drift Checks",
+        desc: "Computes metadata completeness scores and flags missing trace spans, inferred timestamps, or severity/outcome contradictions without dropping partial enterprise logs.",
+        stats: [
+          ["MISSING TRACE", "Accepted cleanly"],
+          ["TIMESTAMP SOURCE", "Receipt fallback"],
+          ["SEVERITY CHECK", "Mismatch flagged"]
+        ]
+      },
+      correlate: {
+        step: "GATE 03 · correlation::run",
+        module: "queue.rs · correlation.rs",
+        title: "64-Batch Window + Prose Correlation",
+        desc: "Claims batches of 64 work items against a 200,000-entry CompactEvent ring buffer using microsecond TIMESTAMPTZ comparison, SQL fallback on eviction, and regex-free prose token extraction.",
+        stats: [
+          ["RING CAPACITY", "200,000 events"],
+          ["CLAIM BATCH", "64 rows / tick"],
+          ["JOIN SAFETY", "Conflict rejected"]
+        ]
+      },
+      detect: {
+        step: "GATE 04 · detect_one",
+        module: "ml_advisory.rs · semantic_log.rs",
+        title: "Welford + EWMA & Negation-Guarded RCA",
+        desc: "Pairs PureRustBaselineProvider (per-service Welford z-score, EWMA volume/latency tracking, Drain template fingerprints) with deterministic error, retry, and dependency extraction.",
+        stats: [
+          ["ANOMALY MATH", "Welford + EWMA"],
+          ["TEMPLATE ENGINE", "Drain structural"],
+          ["FALSE POSITIVES", "Negation guarded"]
+        ]
+      },
+      reason: {
+        step: "GATE 05 · reason_debounce",
+        module: "graph_diagnosis.rs · gates.rs",
+        title: "3-Hop Causal Localization & Cascade Folding",
+        desc: "Unwinds wrapped error chains bottom-up, synthesizes InferredDependencyCall edges, traverses up to 3 upstream hops, and folds downstream timeouts onto the root incident_key.",
+        stats: [
+          ["GRAPH DEPTH", "3 upstream hops"],
+          ["DEBOUNCE", "LITE_REASON_DEBOUNCE_SEC"],
+          ["DEDUP ENGINE", "Cascade folding"]
+        ]
+      }
+    };
+
+    const SCENARIOS = {
+      java: {
+        raw: "2026-11-29T12:04:11.204Z ERROR [checkout-api] order-8812 failed calling pg-primary\n  at com.observalog.Checkout.submit(Checkout.java:142)\nCaused by: java.sql.SQLTransactionRollbackException: deadlock detected (SQLSTATE 40P01)",
+        note: "Bottom-up wrapper traversal skips the generic top frame and classifies the innermost SQLSTATE 40P01 cause while adding a checkout-api -> pg-primary dependency edge.",
+        category: "database_or_concurrency",
+        signature: "SQLSTATE_40P01 · innermost clause",
+        title: "Deadlock detected on pg-primary (SQLSTATE 40P01)",
+        cause: "Innermost Caused-by clause points directly to lock serialization failure on pg-primary rather than checkout-api business logic. Cascade symptoms fold under the database root incident_key.",
+        conf: 89,
+        tags: ["SQLSTATE 40P01", "InferredDependency: pg-primary", "Prose entity: order-8812", "Bottom-up chain"]
+      },
+      go: {
+        raw: "2026/11/29 12:08:03 order-9921 retry 3/5 calling inventory-svc: Post \"http://inventory-svc:8080/reserve\": context deadline exceeded",
+        note: "Zero JSON fields, zero OpenTelemetry headers. Prose fallback correlates order-9921 and extracts service target inventory-svc alongside retry pressure.",
+        category: "external_dependency_or_network",
+        signature: "CONTEXT_DEADLINE_EXCEEDED · retry=true",
+        title: "Upstream timeout calling inventory-svc with retry amplification",
+        cause: "Prose analyzer matched target service inventory-svc, retry marker 3/5, and Go net/http context deadline exceeded. Linked downstream order-9921 latency fold into one finding.",
+        conf: 84,
+        tags: ["CONTEXT_DEADLINE_EXCEEDED", "InferredDependency: inventory-svc", "Retry 3/5 detected", "Prose entity: order-9921"]
+      },
+      neg: {
+        raw: "INFO healthcheck [gateway] periodic probe OK: error_rate=0, timeout=false, retry disabled, 0 failed calls in 60s window",
+        note: "Naive keyword rules misfire on substrings like 'error', 'timeout', and 'retry'. ObservaLog checks local negation windows before raising any failure or retry signal.",
+        category: "suppressed · clean_signal",
+        signature: "NEGATION_GUARD · 0 signals emitted",
+        title: "No incident raised — healthy status guarded cleanly",
+        cause: "Tokens error_rate=0, timeout=false, and retry disabled fall inside negation boundaries. Normal baseline metrics update without generating false-positive findings.",
+        conf: 96,
+        tags: ["Negation guard hit", "0 false positives", "Welford baseline updated", "Clean log stream"],
+        ok: true
+      }
+    };
+
+    const CONNECTORS = {
+      kubernetes_fluentbit: {
+        name: "Kubernetes / Fluent Bit",
+        kind: "push",
+        route: "POST /ingest/raw",
+        env: "LITE_INGEST_TOKEN (min 24 bytes)",
+        desc: "Default active connector for DaemonSet stdout streams, JSON Lines, Kubernetes metadata, and plain-text application logs with HTTP 409 guard when switched off.",
+        sample: "curl -fsS -X POST http://127.0.0.1:4000/ingest/raw -H \"X-ObservaLog-Token: $LITE_INGEST_TOKEN\" --data-binary '{\"service\":\"api\",\"level\":\"ERROR\",\"message\":\"ECONNREFUSED redis\"}'"
+      },
+      prometheus: {
+        name: "Prometheus / Alertmanager",
+        kind: "push+pull",
+        route: "POST /ingest/prometheus/alerts",
+        env: "LITE_PROMETHEUS_URL · LITE_PROMETHEUS_QUERY",
+        desc: "Receives Alertmanager webhook firings via HTTP push and optionally polls PromQL firing rules in the background when backend Prometheus env vars are set.",
+        sample: "curl -fsS -X POST http://127.0.0.1:4000/ingest/prometheus/alerts -H \"X-ObservaLog-Token: $LITE_INGEST_TOKEN\" -d '{\"alerts\":[{\"status\":\"firing\",\"labels\":{\"alertname\":\"HighDBLockWait\",\"service\":\"orders-db\"}}]}'"
+      },
+      splunk: {
+        name: "Splunk HEC / Search",
+        kind: "push+pull",
+        route: "POST /ingest/splunk/hec",
+        env: "LITE_SPLUNK_URL · LITE_SPLUNK_TOKEN · LITE_SPLUNK_QUERY",
+        desc: "Compatible with Splunk HTTP Event Collector batch events and optional scheduled saved-search REST polling configured strictly through server environment variables.",
+        sample: "curl -fsS -X POST http://127.0.0.1:4000/ingest/splunk/hec -H \"X-ObservaLog-Token: $LITE_INGEST_TOKEN\" -d '{\"event\":{\"service\":\"auth\",\"message\":\"JWT signature verification failed\"},\"sourcetype\":\"app:json\"}'"
+      },
+      otlp_http: {
+        name: "OpenTelemetry OTLP / HTTP",
+        kind: "push",
+        route: "POST /ingest/otlp/v1/logs",
+        env: "LITE_INGEST_TOKEN",
+        desc: "Flattens standard OTLP ExportLogsServiceRequest resourceLogs/scopeLogs/logRecords batches including native traceId, spanId, severityText, and service.name attributes.",
+        sample: "curl -fsS -X POST http://127.0.0.1:4000/ingest/otlp/v1/logs -H \"X-ObservaLog-Token: $LITE_INGEST_TOKEN\" -d '{\"resourceLogs\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"payments\"}}]},\"scopeLogs\":[]}]}'"
+      },
+      generic_webhook: {
+        name: "Generic Webhook / Poller",
+        kind: "push+pull",
+        route: "POST /ingest/webhook/{name}",
+        env: "LITE_WEBHOOK_POLL_URL · LITE_WEBHOOK_POLL_HEADER",
+        desc: "Accepts arbitrary third-party JSON webhooks (PagerDuty, GitHub, Datadog, custom emitters) and optional HTTP JSON polling endpoints.",
+        sample: "curl -fsS -X POST http://127.0.0.1:4000/ingest/webhook/github -H \"X-ObservaLog-Token: $LITE_INGEST_TOKEN\" -d '{\"service\":\"deploy\",\"status\":\"failure\",\"message\":\"x509 certificate expired\"}'"
+      }
+    };
+
+    function renderGate(key) {
+      const g = GATES[key];
+      document.getElementById("gateDetail").innerHTML =
+        '<div class="gate-meta"><span>' + g.step + '</span><span>' + g.module + '</span></div>' +
+        '<h3 class="gate-title">' + g.title + '</h3>' +
+        '<p class="gate-desc">' + g.desc + '</p>' +
+        '<div class="gate-metrics">' +
+          g.stats.map(([k, v]) => '<div class="gate-stat"><small>' + k + '</small><strong>' + v + '</strong></div>').join('') +
+        '</div>';
+      document.querySelectorAll(".gate-pill").forEach(btn => {
+        const active = btn.dataset.gate === key;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      });
+    }
+
+    function renderScenario(key) {
+      const s = SCENARIOS[key];
+      document.getElementById("scnRaw").textContent = s.raw;
+      document.getElementById("scnNote").textContent = s.note;
+      const catEl = document.getElementById("scnCategory");
+      catEl.textContent = s.category;
+      catEl.className = "badge " + (s.ok ? "ok" : "danger");
+      document.getElementById("scnSignature").textContent = s.signature;
+      document.getElementById("scnTitle").textContent = s.title;
+      document.getElementById("scnCause").textContent = s.cause;
+      document.getElementById("scnConfLabel").textContent = s.conf + "%";
+      document.getElementById("scnConfBar").style.width = s.conf + "%";
+      document.getElementById("scnTags").innerHTML = s.tags.map(t => '<span class="badge">' + t + '</span>').join('');
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        const active = btn.dataset.scn === key;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      });
+    }
+
+    function renderConnector(key) {
+      const c = CONNECTORS[key];
+      document.getElementById("connDetail").innerHTML =
+        '<div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">' +
+            '<span class="badge blue">' + c.route + '</span>' +
+            '<span class="badge ok">SINGLE-ACTIVE · 409 IF INACTIVE</span>' +
+          '</div>' +
+          '<h3 style="font-size:19px;letter-spacing:-0.03em;margin-bottom:8px;">' + c.name + '</h3>' +
+          '<p style="margin:0 0 12px;font-size:13.5px;color:var(--muted);line-height:1.65;">' + c.desc + '</p>' +
+          '<div class="tag-row"><span class="badge">MODE: ' + c.kind + '</span><span class="badge">ENV: ' + c.env + '</span></div>' +
+        '</div>' +
+        '<div>' +
+          '<div style="font-family:\'DM Mono\',monospace;font-size:10.5px;color:var(--muted);margin-bottom:6px;">SAMPLE INGEST CALL</div>' +
+          '<pre class="code-panel" style="margin:0;">' + c.sample + '</pre>' +
+        '</div>';
+      document.querySelectorAll(".conn-item").forEach(btn => {
+        const active = btn.dataset.conn === key;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      });
+    }
+
+    document.querySelectorAll(".gate-pill").forEach(b => b.addEventListener("click", () => renderGate(b.dataset.gate)));
+    document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => renderScenario(b.dataset.scn)));
+    document.querySelectorAll(".conn-item").forEach(b => b.addEventListener("click", () => renderConnector(b.dataset.conn)));
+    document.querySelectorAll("[data-copy]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(btn.dataset.copy);
+          const prev = btn.textContent;
+          btn.textContent = "Copied";
+          setTimeout(() => { btn.textContent = prev; }, 1200);
+        } catch {
+          btn.textContent = "Copy manually";
+        }
+      });
+    });
+
+    renderGate("normalize");
+    renderScenario("java");
+    renderConnector("kubernetes_fluentbit");
+  </script>
 </body>
 </html>

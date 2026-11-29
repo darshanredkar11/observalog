@@ -1,11 +1,9 @@
-name: Deploy ObservaLog Lite site
+# Manual fallback only: automatic GitHub Pages builds & deployments run in
+# .github/workflows/dashboard-build-deploy.yml (staging `/` + `/app/` together)
+# so concurrent pushes to `main` never race on the `github-pages` environment.
+name: Deploy ObservaLog Static Site (Manual Fallback)
 
 on:
-  push:
-    branches: [lite/chaos-gate-3-5]
-    paths:
-      - 'docs/lite/site/**'
-      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -14,12 +12,12 @@ permissions:
   id-token: write
 
 concurrency:
-  group: lite-pages
+  group: observalog-pages
   cancel-in-progress: true
 
 jobs:
   deploy:
-    name: Deploy Lite website
+    name: Deploy static site root
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -28,10 +26,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
-      - name: Upload Lite site
+      - name: Upload static site
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs/lite/site/
-      - name: Deploy Lite site
+      - name: Deploy static site
         id: deploy
         uses: actions/deploy-pages@v4

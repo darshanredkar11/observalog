@@ -405,6 +405,209 @@ pub async fn run_shadow_worker(pool: sqlx::PgPool) {
     }
 }
 
+#[derive(Debug, Clone)]
+struct PartitionBaseline {
+    count: u64,
+    dur_mean: f64,
+    dur_m2: f64,
+    err_ewma: f64,
+    seen_templates: std::collections::VecDeque<u64>,
+}
+
+impl Default for PartitionBaseline {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            dur_mean: 0.0,
+            dur_m2: 0.0,
+            err_ewma: 0.0,
+            seen_templates: std::collections::VecDeque::with_capacity(256),
+        }
+    }
+}
+
+/// Pure-Rust streaming baseline tracker using online Welford variance + EWMA
+/// error rate + Drain-style template hashing (~200B per partition, capped).
+pub struct PureRustBaselineProvider {
+    partitions: std::sync::Mutex<std::collections::HashMap<String, PartitionBaseline>>,
+    max_partitions: usize,
+}
+
+impl Default for PureRustBaselineProvider {
+    fn default() -> Self {
+        Self::new(4096)
+    }
+}
+
+impl PureRustBaselineProvider {
+    pub fn new(max_partitions: usize) -> Self {
+        Self {
+            partitions: std::sync::Mutex::new(std::collections::HashMap::new()),
+            max_partitions: max_partitions.max(1),
+        }
+    }
+
+    /// Updates online duration/error baselines and returns `(latency_zscore_breach, novel_template)`.
+    pub fn observe_event(
+        &self,
+        tenant: Option<&str>,
+        service: Option<&str>,
+        duration_ms: Option<f64>,
+        is_failure: bool,
+        message: Option<&str>,
+    ) -> (Option<(f64, f64)>, Option<u64>) {
+        let Some(svc) = service.filter(|s| !s.trim().is_empty()) else {
+            return (None, None);
+        };
+        let key = format!("{}::{}", tenant.unwrap_or("_"), svc);
+        let Ok(mut map) = self.partitions.lock() else {
+            return (None, None);
+        };
+        if !map.contains_key(&key) && map.len() >= self.max_partitions {
+            if let Some(evict_key) = map.keys().next().cloned() {
+                map.remove(&evict_key);
+            }
+        }
+        let state = map.entry(key).or_default();
+        state.count += 1;
+        let alpha = 0.1;
+        let err_sample = if is_failure { 1.0 } else { 0.0 };
+        state.err_ewma = if state.count == 1 {
+            err_sample
+        } else {
+            alpha * err_sample + (1.0 - alpha) * state.err_ewma
+        };
+
+        let mut latency_breach = None;
+        if let Some(d) = duration_ms.filter(|v| v.is_finite() && *v >= 0.0) {
+            if state.count >= 20 {
+                let variance = (state.dur_m2 / (state.count - 1).max(1) as f64).max(0.0);
+                let stddev = variance.sqrt().max(15.0);
+                let z = (d - state.dur_mean) / stddev;
+                if z >= 4.0 && d >= 150.0 && d >= state.dur_mean * 2.5 {
+                    latency_breach = Some((state.dur_mean, z));
+                }
+            }
+            let n = state.count as f64;
+            let delta = d - state.dur_mean;
+            state.dur_mean += delta / n;
+            let delta2 = d - state.dur_mean;
+            state.dur_m2 += delta * delta2;
+        }
+
+        let mut novel_template = None;
+        if let Some(msg) = message.filter(|m| !m.trim().is_empty()) {
+            let fp = template_fingerprint(msg);
+            let known = state.seen_templates.contains(&fp);
+            if !known {
+                if is_failure && state.count >= 20 {
+                    novel_template = Some(fp);
+                }
+                if state.seen_templates.len() >= 256 {
+                    state.seen_templates.pop_front();
+                }
+                state.seen_templates.push_back(fp);
+            }
+        }
+        (latency_breach, novel_template)
+    }
+}
+
+impl AdvisoryProvider for PureRustBaselineProvider {
+    fn provider_id(&self) -> &'static str {
+        "pure-rust-ewma-drain"
+    }
+
+    fn model_version(&self) -> &'static str {
+        "1.0"
+    }
+
+    fn score(&self, window: &AggregatedWindow) -> Result<AdvisoryScore, ProviderError> {
+        if window.event_count == 0 {
+            return Ok(AdvisoryScore {
+                provider_id: self.provider_id().into(),
+                model_version: self.model_version().into(),
+                feature_schema_version: window.feature_schema_version,
+                anomaly_score: None,
+                abstention: Some(AbstentionReason::InsufficientBaseline),
+                feature_contributions: Vec::new(),
+            });
+        }
+        let key = format!("{}::{}", window.tenant_partition, window.service_partition);
+        let baseline = self
+            .partitions
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&key).map(|b| (b.count, b.dur_mean, b.err_ewma)));
+        let Some((count, dur_mean, err_ewma)) = baseline else {
+            return Ok(AdvisoryScore {
+                provider_id: self.provider_id().into(),
+                model_version: self.model_version().into(),
+                feature_schema_version: window.feature_schema_version,
+                anomaly_score: None,
+                abstention: Some(AbstentionReason::InsufficientBaseline),
+                feature_contributions: Vec::new(),
+            });
+        };
+        if count < 20 {
+            return Ok(AdvisoryScore {
+                provider_id: self.provider_id().into(),
+                model_version: self.model_version().into(),
+                feature_schema_version: window.feature_schema_version,
+                anomaly_score: None,
+                abstention: Some(AbstentionReason::InsufficientBaseline),
+                feature_contributions: Vec::new(),
+            });
+        }
+
+        let err_delta = (window.error_rate - err_ewma).max(0.0);
+        let lat_ratio = window
+            .duration_p95_ms
+            .filter(|_| dur_mean > 1.0)
+            .map(|p95| ((p95 / dur_mean) - 1.0).max(0.0) / 4.0)
+            .unwrap_or(0.0);
+        let score = (err_delta * 1.5 + lat_ratio * 0.5 + window.retry_rate * 0.4).clamp(0.0, 1.0);
+        Ok(AdvisoryScore {
+            provider_id: self.provider_id().into(),
+            model_version: self.model_version().into(),
+            feature_schema_version: window.feature_schema_version,
+            anomaly_score: Some(score),
+            abstention: None,
+            feature_contributions: vec![
+                FeatureContribution { feature_name: "error_rate_ewma_delta".into(), contribution: err_delta },
+                FeatureContribution { feature_name: "duration_p95_ratio".into(), contribution: lat_ratio },
+                FeatureContribution { feature_name: "retry_rate".into(), contribution: window.retry_rate },
+            ],
+        })
+    }
+}
+
+/// Normalizes variable numbers/hex/UUID tokens into placeholders and computes a stable FNV-1a hash.
+pub fn template_fingerprint(message: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for raw_tok in message.split_whitespace().take(32) {
+        let tok = raw_tok.trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '(' | ')'));
+        let canonical = if tok.is_empty() {
+            continue;
+        } else if tok.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-' || c == ':') {
+            "<NUM>"
+        } else if tok.len() >= 8 && tok.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+            "<ID>"
+        } else if let Some((k, _)) = tok.split_once('=') {
+            k
+        } else {
+            tok
+        };
+        for b in canonical.as_bytes() {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0x20;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,5 +669,39 @@ mod tests {
         assert_eq!(b.error_count, 1);
         assert_eq!(b.failure_count, 0);
         assert_eq!(b.invariant_count, 1);
+    }
+
+    #[test]
+    fn template_fingerprint_normalizes_dynamic_ids_and_numbers() {
+        let h1 = template_fingerprint("timeout after 2650 ms on order_id=ord-123 trace=ab12cd34ef56");
+        let h2 = template_fingerprint("timeout after 3100 ms on order_id=ord-999 trace=ff0011223344");
+        assert_eq!(h1, h2);
+        let h3 = template_fingerprint("postgres deadlock on users table");
+        assert_ne!(h1, h3);
+    }
+
+    #[test]
+    fn pure_rust_baseline_detects_sub_threshold_latency_surge_and_novel_errors() {
+        let provider = PureRustBaselineProvider::default();
+        for i in 0..25 {
+            let (lat, nov) = provider.observe_event(
+                Some("t1"),
+                Some("auth"),
+                Some(25.0 + (i % 3) as f64),
+                false,
+                Some("auth ok request_id=req-1"),
+            );
+            assert!(lat.is_none());
+            assert!(nov.is_none());
+        }
+        let (lat, nov) = provider.observe_event(
+            Some("t1"),
+            Some("auth"),
+            Some(280.0),
+            true,
+            Some("unexpected hsm connection reset"),
+        );
+        assert!(lat.is_some(), "expected 25ms->280ms surge to trigger");
+        assert!(nov.is_some(), "expected unseen error template to trigger");
     }
 }

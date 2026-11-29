@@ -21,6 +21,8 @@ pub struct DiagnosticEvent {
 pub enum EvidenceEdge {
     /// Direction is explicitly parent -> child from parent_span_id/span_id.
     ParentChild { parent: u64, child: u64 },
+    /// Direction inferred from structured/prose dependency mention (callee -> caller).
+    InferredDependencyCall { parent: u64, child: u64 },
     /// Correlation-only links; intentionally do not establish cause.
     SameTrace { a: u64, b: u64 },
     SameRequest { a: u64, b: u64 },
@@ -77,25 +79,37 @@ pub fn rank(events: &[DiagnosticEvent], edges: &[EvidenceEdge]) -> Diagnosis {
     }
 
     for edge in edges {
-        if let EvidenceEdge::ParentChild { parent, child } = edge {
-            let (Some(parent_event), Some(child_event)) = (by_id.get(parent), by_id.get(child)) else { continue; };
-            if parent_event.service == child_event.service || !child_event.is_failure || parent_event.timestamp_ms > child_event.timestamp_ms { continue; }
-            if parent_event.is_failure {
-                let parent_candidate = scores.get_mut(&parent_event.service).expect("candidate exists");
-                parent_candidate.upstream_failure_links += 1;
-                parent_candidate.score += 1.5;
-                parent_candidate.reasons.push(format!(
-                    "failed parent event {} structurally precedes failed child event {}", parent, child
-                ));
-                let child_candidate = scores.get_mut(&child_event.service).expect("candidate exists");
-                child_candidate.downstream_failure_links += 1;
-                child_candidate.score -= 0.75;
-                child_candidate.reasons.push(format!("failure {} has an explicit failed parent {}", child, parent));
-            }
-            // Time only corroborates the direction supplied by the span relation.
-            if parent_event.timestamp_ms <= child_event.timestamp_ms && parent_event.is_failure {
-                scores.get_mut(&parent_event.service).expect("candidate exists").score += 0.25;
-            }
+        let (parent, child, parent_bonus, child_penalty, is_inferred) = match edge {
+            EvidenceEdge::ParentChild { parent, child } => (*parent, *child, 1.5, 0.75, false),
+            EvidenceEdge::InferredDependencyCall { parent, child } => (*parent, *child, 1.0, 0.5, true),
+            _ => continue,
+        };
+        let (Some(parent_event), Some(child_event)) = (by_id.get(&parent), by_id.get(&child)) else {
+            continue;
+        };
+        if parent_event.service == child_event.service
+            || !child_event.is_failure
+            || (!is_inferred && parent_event.timestamp_ms > child_event.timestamp_ms)
+        {
+            continue;
+        }
+        if parent_event.is_failure {
+            let parent_candidate = scores.get_mut(&parent_event.service).expect("candidate exists");
+            parent_candidate.upstream_failure_links += 1;
+            parent_candidate.score += parent_bonus;
+            parent_candidate.reasons.push(if is_inferred {
+                format!("failing dependency event {parent} precedes downstream failure {child}")
+            } else {
+                format!("failed parent event {parent} structurally precedes failed child event {child}")
+            });
+            let child_candidate = scores.get_mut(&child_event.service).expect("candidate exists");
+            child_candidate.downstream_failure_links += 1;
+            child_candidate.score -= child_penalty;
+            child_candidate.reasons.push(format!("failure {child} has a failing dependency {parent}"));
+        }
+        // Time only corroborates structural / inferred dependency links.
+        if !is_inferred && parent_event.timestamp_ms <= child_event.timestamp_ms && parent_event.is_failure {
+            scores.get_mut(&parent_event.service).expect("candidate exists").score += 0.25;
         }
     }
 
@@ -207,6 +221,21 @@ mod tests {
         assert!(d.abstained);
         assert_eq!(d.likely_initiator, None);
         assert_eq!(d.candidates[0].score, d.candidates[1].score);
+    }
+
+    #[test]
+    fn inferred_dependency_call_localizes_untraced_dependency() {
+        let pay = DiagnosticEvent {
+            id: 1, service: "payment-adapter".into(), instance: None, timestamp_ms: 50,
+            is_failure: true, error_code: None, dependency: None, version: None,
+        };
+        let chk = DiagnosticEvent {
+            id: 2, service: "checkout-service".into(), instance: None, timestamp_ms: 40,
+            is_failure: true, error_code: None, dependency: Some("payment-adapter".into()), version: None,
+        };
+        let d = rank(&[pay, chk], &[EvidenceEdge::InferredDependencyCall { parent: 1, child: 2 }]);
+        assert!(!d.abstained);
+        assert_eq!(d.likely_initiator.as_deref(), Some("payment-adapter"));
     }
 
     #[test]

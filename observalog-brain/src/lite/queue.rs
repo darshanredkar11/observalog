@@ -17,8 +17,13 @@ pub struct WorkItem {
 }
 
 pub async fn claim(pool: &PgPool, gate: &str) -> Result<Option<WorkItem>> {
+    Ok(claim_batch(pool, gate, 1).await?.into_iter().next())
+}
+
+/// Claims up to `limit` pending or lease-expired work items for `gate` in one transaction.
+pub async fn claim_batch(pool: &PgPool, gate: &str, limit: i64) -> Result<Vec<WorkItem>> {
     let mut tx = pool.begin().await?;
-    let item = sqlx::query_as::<_, WorkItem>(
+    let items = sqlx::query_as::<_, WorkItem>(
         r#"
         SELECT w.id AS work_id, r.id AS raw_id, r.raw_text, r.source_metadata, r.received_at,
                w.payload_id, w.event_ts, w.attempts
@@ -29,23 +34,25 @@ pub async fn claim(pool: &PgPool, gate: &str) -> Result<Option<WorkItem>> {
             OR (w.state = 'leased' AND w.lease_until < now()))
         ORDER BY w.id
         FOR UPDATE OF w SKIP LOCKED
-        LIMIT 1
+        LIMIT $2
         "#
     )
     .bind(gate)
-    .fetch_optional(&mut *tx)
+    .bind(limit.clamp(1, 256))
+    .fetch_all(&mut *tx)
     .await?;
 
-    if let Some(ref work) = item {
+    if !items.is_empty() {
+        let ids: Vec<i64> = items.iter().map(|w| w.work_id).collect();
         sqlx::query(
-            "UPDATE lite_gate_work SET state='leased', attempts=attempts+1, lease_until=now()+INTERVAL '5 minutes' WHERE id=$1"
+            "UPDATE lite_gate_work SET state='leased', attempts=attempts+1, lease_until=now()+INTERVAL '5 minutes' WHERE id = ANY($1)"
         )
-        .bind(work.work_id)
+        .bind(&ids)
         .execute(&mut *tx)
         .await?;
     }
     tx.commit().await?;
-    Ok(item)
+    Ok(items)
 }
 
 pub async fn complete(pool: &PgPool, work: &WorkItem, next_gate: Option<&str>, payload_id: Option<i64>) -> Result<()> {

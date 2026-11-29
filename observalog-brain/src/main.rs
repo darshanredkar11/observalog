@@ -35,9 +35,11 @@ async fn main() -> Result<()> {
         .await
         .context("lite schema initialization failed")?;
 
-    lite::start_workers(pool.clone()).await;
+    let connectors = lite::connectors::ConnectorHub::load_from_db_or_env(&pool).await;
+    let telemetry = lite::telemetry::TelemetryHub::new_with_connectors(connectors.clone());
+    lite::start_workers(pool.clone(), telemetry.clone(), connectors.clone()).await;
 
-    let app = http::router(pool, ingest_token);
+    let app = http::router(pool, ingest_token, telemetry, connectors);
     let address: SocketAddr = std::env::var("LISTEN_ADDR")
         .unwrap_or_else(|_| "0.0.0.0:4000".to_string())
         .parse()

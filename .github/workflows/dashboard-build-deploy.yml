@@ -1,21 +1,26 @@
-name: ObservaLog Lite Dashboard Build, E2E & Pages Deploy
+name: ObservaLog GitHub Pages (Site + Forensics Console)
+
 on:
   push:
-    branches: [main, lite/chaos-gate-3-5]
+    branches: [main]
     paths:
+      - 'docs/lite/site/**'
       - 'docs/lite/dashboard/**'
       - '.github/workflows/dashboard-build-deploy.yml'
-      - '.github/workflows/pages.yml'
   workflow_dispatch:
+
 permissions:
   contents: read
   pages: write
   id-token: write
+
 concurrency:
-  group: lite-pages
+  group: observalog-pages
   cancel-in-progress: true
+
 jobs:
   build-test-deploy:
+    name: Build, Verify & Deploy GitHub Pages
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment:
@@ -29,7 +34,7 @@ jobs:
       - name: Install dashboard dependencies
         working-directory: docs/lite/dashboard
         run: npm install
-      - name: Production build
+      - name: Production build (Forensics Console)
         working-directory: docs/lite/dashboard
         run: npm run build
       - name: Install Playwright Chromium
@@ -38,11 +43,18 @@ jobs:
       - name: Dashboard browser E2E
         working-directory: docs/lite/dashboard
         run: npx playwright test
+      - name: Stage unified Pages artifact (/ site + /app console)
+        run: |
+          rm -rf _pages
+          mkdir -p _pages/app
+          cp -R docs/lite/site/. _pages/
+          cp -R docs/lite/dashboard/dist/. _pages/app/
+          touch _pages/.nojekyll
       - uses: actions/configure-pages@v5
-      - name: Upload built dashboard
+      - name: Upload unified Pages bundle
         uses: actions/upload-pages-artifact@v3
         with:
-          path: docs/lite/dashboard/dist/
-      - name: Deploy dashboard to Pages
+          path: _pages/
+      - name: Deploy to GitHub Pages
         id: deploy
         uses: actions/deploy-pages@v4
